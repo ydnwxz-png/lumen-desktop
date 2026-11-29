@@ -327,7 +327,15 @@ async function verifyByLot(j) {
   const step = (t) => ((V.vstep = t), renderBottom());
   step('Ставлю проверочный лот «' + title + '»…');
   let lot = null;
-  const mk = (price) => S.backend.lotCreate({ node: j.node || '2046', title: { ru: title, en: title }, desc: { ru: title, en: title }, price, amount: 1 });
+  // обязательные списки (например «Сервер») — первый вариант, как делает FP Tools
+  const selects = {};
+  try {
+    for (const x of (await S.backend.lotNewForm(j.node || '2046')).selects || []) {
+      const first = x.options.find((o) => String(o.value).trim() !== '');
+      if (!String(x.value || '').trim() && first) selects[x.name] = first.value;
+    }
+  } catch {}
+  const mk = (price) => S.backend.lotCreate({ node: j.node || '2046', title: { ru: title, en: title }, desc: { ru: title, en: title }, price, amount: 1, selects });
   try {
     try {
       lot = await mk(99999);
