@@ -1,17 +1,20 @@
 // © 2026 Lumen. Все права защищены. Копирование, изменение и распространение этого кода запрещены без разрешения автора (см. LICENSE).
 // Общий чат Lumen: один на всех — Lumen Desktop, расширение и приложение на телефон.
-// Запросы идут через главный процесс (window.api.lumen). Вход — через бота Lumen (подтверждение аккаунта FunPay).
+// Запросы идут через главный процесс (window.api.lumen). Вход — через бота Lumen.
+// Аккаунт FunPay подтверждаем как FP Tools: на пару секунд ставим лот «LMN Verify КОД» (создать его может только владелец),
+// сервер видит его на открытом профиле, лот сразу удаляем. Ключи и пароли никуда не уходят.
 // Ники рендерятся как <span class="nick" data-uid> — их украшает features/fx.js, как и везде в программе.
 import { $, esc, copyText, richText } from '../core/util.js';
 import { icon } from '../core/icons.js';
 import { toast } from '../ui/kit.js';
+import { S, persist } from '../core/state.js';
 
 const BOT = 'Lumenfx_bot';
 const TOK = 'lumenChatTok';
 const CL = { app: ['📱', 'Приложение на телефон'], ext: ['🧩', 'Расширение'], desk: ['💻', 'Lumen Desktop'] };
 const api = (p, m, b) => (window.api?.lumen ? window.api.lumen(p, m, b) : Promise.resolve({ status: 0, j: null }));
 
-const V = { msgs: [], lastId: 0, firstId: 0, ds: 0, tok: null, reply: null, loginN: null, shown: false, loaded: false, timer: null, loginT: null, oldBusy: false };
+const V = { vstep: '', msgs: [], lastId: 0, firstId: 0, ds: 0, tok: null, reply: null, loginN: null, shown: false, loaded: false, timer: null, loginT: null, oldBusy: false };
 let root, box, bottom, top, pin;
 
 /* ---------- «онлайн»: раз в 2 минуты, пока программа открыта ---------- */
@@ -219,6 +222,13 @@ async function loadOlder() {
 function renderBottom(note = '') {
   const draft = $('[data-ta]', bottom)?.value || '';
   if (!V.tok) {
+    if (V.vstep) {
+      bottom.innerHTML = `<div class="lc-login"><b>${esc(V.vstep)}</b>
+        <p>Lumen на пару секунд ставит лот на твой аккаунт — так сервер видит, что аккаунт твой. Потом лот сразу удаляется. Ключи и пароли никуда не отправляются.</p>
+        <button class="btn sm" data-cancel>Отмена</button></div>`;
+      $('[data-cancel]', bottom).onclick = () => (V.vcancel = true);
+      return;
+    }
     if (V.loginN) {
       const cmd = '/start chat_' + V.loginN;
       bottom.innerHTML = `<div class="lc-login"><b>Подтверди вход в боте Lumen…</b>
@@ -231,7 +241,7 @@ function renderBottom(note = '') {
       $('[data-cancel]', bottom).onclick = () => ((V.loginN = null), clearTimeout(V.loginT), renderBottom());
     } else {
       bottom.innerHTML = `<div class="lc-login"><b>Чтобы писать, войди через бота Lumen</b>
-        <p>Один раз подтвердишь свой аккаунт FunPay — и будешь в чате под своим ником (с украшением, если оно есть).</p>
+        <p>Lumen подтвердит, что аккаунт FunPay твой (на пару секунд поставит проверочный лот и удалит его), — и будешь в чате под своим ником.</p>
         ${note ? `<div class="lc-err" style="margin-bottom:8px">${esc(note)}</div>` : ''}
         <button class="btn pri" data-login>${icon('send', 15)}Войти в чат</button></div>`;
       $('[data-login]', bottom).onclick = startLogin;
@@ -282,14 +292,107 @@ function renderBottom(note = '') {
   setTimeout(() => ta.focus(), 0);
 }
 
+/* ---------- подтверждение аккаунта временным лотом ---------- */
+const PEND = 'lumenChatVerifyLots';   // лоты, которые не успели удалить: [{acc, id, title}] — дочищаем при следующем входе
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function pendList() {
+  const v = await persist.get(PEND, []);
+  return Array.isArray(v) ? v : [];
+}
+async function sweepVerifyLots() {
+  const list = await pendList();
+  const mine = list.filter((x) => x.acc === S.accId);
+  if (!mine.length || !S.backend) return;
+  let lots = [];
+  try {
+    lots = ((await S.backend.myLots()).find((g) => g.node === '2046')?.lots) || [];
+  } catch {
+    return;
+  }
+  const left = list.filter((x) => x.acc !== S.accId);
+  for (const p of mine) {
+    const lot = lots.find((l) => l.id === p.id || l.title === p.title);
+    if (!lot) continue;
+    try {
+      await S.backend.lotDelete(lot);
+    } catch {
+      left.push(p);
+    }
+  }
+  await persist.set(PEND, left);
+}
+async function verifyByLot(j) {
+  const title = j.title;
+  V.vcancel = false;
+  const step = (t) => ((V.vstep = t), renderBottom());
+  step('Ставлю проверочный лот «' + title + '»…');
+  let lot = null;
+  const mk = (price) => S.backend.lotCreate({ node: j.node || '2046', title: { ru: title, en: title }, desc: { ru: title, en: title }, price, amount: 1 });
+  try {
+    try {
+      lot = await mk(99999);
+    } catch {
+      lot = await mk(1000);
+    }
+  } catch (e) {
+    throw new Error('Не получилось поставить проверочный лот: ' + (e?.message || e));
+  }
+  const pend = await pendList();
+  pend.push({ acc: S.accId, id: lot.id || '', title });
+  await persist.set(PEND, pend);
+  let ok = false;
+  try {
+    step('Проверяю аккаунт…');
+    const until = Date.now() + 60e3;
+    while (Date.now() < until && !V.vcancel) {
+      await sleep(2500);
+      const r = await api('/api/chat/verify?n=' + encodeURIComponent(j.n)).catch(() => null);
+      if (r?.j?.verified) { ok = true; break; }
+      if (r?.j?.expired) break;
+    }
+  } finally {
+    step('Удаляю проверочный лот…');
+    let gone = false;
+    for (let i = 0; i < 3 && !gone; i++) {
+      try {
+        let l = lot.id ? { id: lot.id, node: '2046' } : null;
+        if (!l) l = ((await S.backend.myLots()).find((g) => g.node === '2046')?.lots || []).find((x) => x.title === title);
+        if (l) await S.backend.lotDelete(l);
+        gone = true;
+      } catch {
+        await sleep(1500);
+      }
+    }
+    if (gone) await persist.set(PEND, (await pendList()).filter((x) => x.title !== title));
+    V.vstep = '';
+  }
+  if (V.vcancel) throw new Error('');
+  if (!ok) throw new Error('FunPay не показал проверочный лот — попробуй ещё раз через минуту.');
+}
+
 let logging = false;
 async function startLogin() {
   if (logging || V.loginN) return;
+  if (!S.demo && !S.me?.userId) return renderBottom('Сначала войди в аккаунт FunPay в программе.');
   logging = true;
-  const r = await api('/api/chat/login').catch(() => null);
-  logging = false;
+  const fpId = S.demo ? '' : String(S.me.userId);
+  const r = await api('/api/chat/login' + (fpId ? '?fp=' + encodeURIComponent(fpId) : '')).catch(() => null);
   const j = r?.j;
-  if (!j?.ok || !j.n) return renderBottom(r?.status === 429 ? 'Слишком много попыток — подожди минуту.' : 'Нет связи с сервером Lumen.');
+  if (!j?.ok || !j.n) {
+    logging = false;
+    return renderBottom(r?.status === 429 ? 'Слишком много попыток — подожди минуту.' : 'Нет связи с сервером Lumen.');
+  }
+  if (j.title && !S.demo) {
+    try {
+      await sweepVerifyLots();
+      await verifyByLot(j);
+    } catch (e) {
+      logging = false;
+      V.vstep = '';
+      return renderBottom(e?.message || String(e));
+    }
+  }
+  logging = false;
   V.loginN = j.n;
   renderBottom();
   window.api?.app.open(j.url).catch(() => {});
