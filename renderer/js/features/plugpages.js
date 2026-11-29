@@ -1,7 +1,7 @@
 // © 2026 Lumen. Все права защищены. Копирование, изменение и распространение этого кода запрещены без разрешения автора (см. LICENSE).
 // Страницы плагинов: плагин с полем page получает кнопку слева и свою вкладку.
 // Страница работает в отдельном iframe (lumen-plugin://id/) и общается с приложением через window.lumen.
-import { $, $$, el, esc, copyText } from '../core/util.js';
+import { $, $$, el, esc, copyText, fpTime } from '../core/util.js';
 import { icon, hasIcon } from '../core/icons.js';
 import { S, bus, persist } from '../core/state.js';
 import { toast, confirmBox } from '../ui/kit.js';
@@ -74,7 +74,7 @@ function sendTheme(f) {
   f.contentWindow?.postMessage({ lumen: 1, type: 'theme', vars, theme: document.documentElement.dataset.theme }, '*');
 }
 
-const pick = (c) => ({ id: c.id, name: c.name, preview: c.preview, unread: c.unread, time: c.time, avatar: c.avatar || '', msg: c.nodeMsg || 0 });
+const pick = (c) => ({ id: c.id, name: c.name, preview: c.preview, unread: c.unread, time: fpTime(c.time), avatar: c.avatar || '', msg: c.nodeMsg || 0 });
 
 // что страница плагина может попросить у приложения
 const METHODS = {

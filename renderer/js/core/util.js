@@ -130,6 +130,13 @@ export function parseFpDate(raw) {
 }
 
 export const hhmm = (d) => (d ? d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '');
+// FunPay в списке чатов пишет время по Москве («06:29»); показываем по часам компьютера
+export function fpTime(t) {
+  const s = String(t || '').trim();
+  if (!/^\d{1,2}:\d{2}$/.test(s)) return s;
+  const d = parseFpDate('сегодня, ' + s);
+  return d ? hhmm(d) : s;
+}
 
 export function dayLabel(d) {
   const t = new Date();

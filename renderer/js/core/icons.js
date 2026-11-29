@@ -33,8 +33,6 @@ const P = {
   refresh: '<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M3 21v-5h5"/>',
   down: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
   up: '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>',
-  chevR: '<path d="m9 18 6-6-6-6"/>',
-  chevL: '<path d="m15 18-6-6 6-6"/>',
   chevD: '<path d="m6 9 6 6 6-6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   trash: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/>',

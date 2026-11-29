@@ -100,6 +100,8 @@ export function parseMsgItem(item, hint, ctx) {
   if (ctx.authorId) ctx.names.set(ctx.authorId, [ctx.author, ctx.avatar]);
   const dEl = item.querySelector('.chat-msg-date');
   if (dEl) ctx.dateRaw = dEl.getAttribute('title') || txt(dEl);
+  // FunPay ставит время только у первого сообщения группы; у остальных оно «унаследовано» и может быть раньше настоящего
+  const exact = !!dEl;
   const text = stripZW(textWithBreaks(item.querySelector('.chat-msg-text')));
   const imgA = item.querySelector('.chat-img-link');
   let image = null,
@@ -117,6 +119,7 @@ export function parseMsgItem(item, hint, ctx) {
     avatar: ctx.avatar,
     dateRaw: ctx.dateRaw,
     ts: parseFpDate(ctx.dateRaw)?.getTime() || 0,
+    exact,
     head,
     text,
     image,
@@ -411,26 +414,47 @@ export function parseOfferForm(html) {
   const d = doc(html);
   const form = d.querySelector('form.form-offer-editor') || [...d.querySelectorAll('form')].find((f) => f.querySelector('[name=node_id]'));
   if (!form) return null;
-  const out = [];
+  const rows = [];
   for (const e of form.querySelectorAll('input[name], textarea[name], select[name]')) {
     const name = e.getAttribute('name');
-    if (!name) continue;
+    if (!name || e.hasAttribute('disabled')) continue; // браузер выключенные поля не отправляет
     const tag = e.tagName.toLowerCase();
-    if (tag === 'textarea') out.push([name, e.textContent]);
+    let v;
+    let plain = tag !== 'input'; // обычное поле ввода (не скрытое служебное и не галочка)
+    if (tag === 'textarea') v = e.textContent;
     else if (tag === 'select') {
       const opts = [...e.querySelectorAll('option')];
       const o = opts.find((x) => x.hasAttribute('selected')) || opts[0];
-      out.push([name, o ? (o.getAttribute('value') ?? o.textContent) : '']);
+      v = o ? (o.getAttribute('value') ?? o.textContent) : '';
     } else {
       const ty = (e.getAttribute('type') || 'text').toLowerCase();
       if (['submit', 'button', 'file', 'image', 'reset'].includes(ty)) continue;
       if (ty === 'checkbox' || ty === 'radio') {
         if (!e.hasAttribute('checked')) continue;
-        out.push([name, e.getAttribute('value') ?? 'on']);
-      } else out.push([name, e.getAttribute('value') ?? '']);
+        v = e.getAttribute('value') ?? 'on';
+      } else {
+        v = e.getAttribute('value') ?? '';
+        plain = ty !== 'hidden';
+      }
     }
+    rows.push({ name, v, plain, hid: plain && isHiddenEl(e, form) });
   }
-  return out;
+  // Одно и то же поле бывает в форме дважды: видимое и в скрытом блоке (для другого варианта лота).
+  // Сервер берёт последнее — если это пустая скрытая копия, FunPay отвечает «Заполните все поля».
+  const out = [];
+  const seen = new Map();
+  for (const r of rows) {
+    if (!r.plain || r.name.endsWith('[]') || !seen.has(r.name)) {
+      if (r.plain && !r.name.endsWith('[]')) seen.set(r.name, out.length);
+      out.push([r.name, r.v, r.hid]);
+      continue;
+    }
+    const i = seen.get(r.name);
+    const [, pv, phid] = out[i];
+    // оставляем видимое; из двух одинаково видимых — заполненное (иначе последнее, как браузер)
+    if ((phid && !r.hid) || (phid === r.hid && (r.v !== '' || pv === ''))) out[i] = [r.name, r.v, r.hid];
+  }
+  return out.map(([k, v]) => [k, v]);
 }
 
 /** Выпадающие списки формы нового лота с подписями: [{name, label, options:[{value,text}], value}] */

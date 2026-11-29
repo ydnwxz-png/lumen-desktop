@@ -1,6 +1,6 @@
 // © 2026 Lumen. Все права защищены. Копирование, изменение и распространение этого кода запрещены без разрешения автора (см. LICENSE).
 // Главная: выручка с графиком, автоматика, заказы по дням недели, кошелёк, последние продажи, кто ждёт ответа.
-import { $, esc, avatar, fmtNum, plural } from '../core/util.js';
+import { $, esc, avatar, fmtNum, plural, fpTime } from '../core/util.js';
 import { icon } from '../core/icons.js';
 import { S, bus } from '../core/state.js';
 import { seg } from '../ui/kit.js';
@@ -129,7 +129,7 @@ function waiting() {
   const list = V.chats.filter((c) => c.unread).slice(0, 3);
   $('[data-wait]', root).innerHTML = list.length
     ? `<div class="hc-ttl" style="margin:16px 0 8px">Ждут ответа<span class="ub">${V.chats.filter((c) => c.unread).length}</span></div>
-      ${list.map((c) => `<div class="tx" data-node="${esc(c.id)}">${avatar(c.avatar, c.name, 38)}<div style="min-width:0;flex:1"><div class="nm ell">${esc(c.name)}</div><div class="dt">${esc(c.preview || '')}</div></div><span class="dim" style="font-size:11.5px;flex:none">${esc(c.time || '')}</span></div>`).join('')}`
+      ${list.map((c) => `<div class="tx" data-node="${esc(c.id)}">${avatar(c.avatar, c.name, 38)}<div style="min-width:0;flex:1"><div class="nm ell">${esc(c.name)}</div><div class="dt">${esc(c.preview || '')}</div></div><span class="dim" style="font-size:11.5px;flex:none">${esc(fpTime(c.time))}</span></div>`).join('')}`
     : '';
 }
 

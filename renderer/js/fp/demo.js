@@ -53,7 +53,7 @@ const chats = people.map(([name, last], i) => {
     lot,
     cat: lots[i % lots.length].cat,
     preview: last,
-    time: i < 4 ? new Date(t0).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : i < 8 ? 'вчера' : '02.11',
+    time: i < 4 ? new Date(t0 + 3 * 3600e3).toISOString().slice(11, 16) : i < 8 ? 'вчера' : '02.11',
     avatar: '',
     nodeMsg: msgId,
     userMsg: i < 3 ? msgId - 1 : msgId,
@@ -77,7 +77,7 @@ function push(c, msg) {
   c.messages.push(msg);
   c.nodeMsg = msg.id;
   c.preview = msg.text || 'Изображение';
-  c.time = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  c.time = new Date(Date.now() + 3 * 3600e3).toISOString().slice(11, 16); // как у FunPay — по Москве
   chats.splice(chats.indexOf(c), 1);
   chats.unshift(c);
 }

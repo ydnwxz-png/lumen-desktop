@@ -75,6 +75,11 @@ function onEvent(ev) {
   if (ev.type === 'deliveryEmpty') bus.emit('bell-add', { kind: 'stock', title: 'Закончился товар', text: `«${d.rule.name}» — заказ #${d.order.id} выдай вручную`, go: 'auto' });
   if (ev.type === 'delivered' && d.left != null && d.left <= 2) bus.emit('bell-add', { kind: 'stock', title: 'Мало товара', text: `«${d.rule.name}» — осталось ${d.left} шт. в автовыдаче`, go: 'auto' });
   if (ev.type === 'deliveryEmpty') toast('⚠️ Закончился товар', `«${d.rule.name}» — заказ #${d.order.id} нужно выдать вручную`, { kind: 'err', icon: 'box', ms: 15000 });
+  if (ev.type === 'deliveryFailed') {
+    const t = `«${d.rule.name}» — заказ #${d.order.id}: FunPay не принял сообщение 5 раз. Выдай вручную${d.file ? ' (товар в products/не-выдано.txt)' : ''}`;
+    bus.emit('bell-add', { kind: 'stock', title: 'Товар не выдан', text: t, go: 'auto' });
+    toast('⚠️ Товар не выдан', t, { kind: 'err', icon: 'box', ms: 15000 });
+  }
   if (ev.type === 'notify') {
     // плагин указал чат (текущего аккаунта) — по клику открываем его в программе, ссылку — во встроенном браузере
     const open = d.url ? () => S.backend?.openBrowser(d.url) : d.chat ? () => (bus.emit('nav', 'chats'), bus.emit('open-chat', String(d.chat))) : undefined;

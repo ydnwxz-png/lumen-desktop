@@ -1,6 +1,6 @@
 // © 2026 Lumen. Все права защищены. Копирование, изменение и распространение этого кода запрещены без разрешения автора (см. LICENSE).
 // Экран чатов: список с папками и поиском, переписка, отправка, шаблоны, картинки.
-import { $, $$, el, esc, avatar, richText, debounce, flip, hhmm, dayLabel, dayKey, stripZW, findOrderIds, copyText } from '../core/util.js';
+import { $, $$, el, esc, avatar, richText, debounce, flip, hhmm, dayLabel, dayKey, stripZW, findOrderIds, copyText, fpTime } from '../core/util.js';
 import { icon } from '../core/icons.js';
 import { S, bus, meta, setMeta, saveTemplates } from '../core/state.js';
 import { CS, setOpenProvider, pollNow } from '../features/poller.js';
@@ -153,7 +153,7 @@ function itemHtml(c) {
   const uid = peerUid(c);
   return `${avatar(c.avatar, c.name, 46, '', uid)}
     <div class="ci-main">
-      <div class="ci-top">${dot}${peerNick(c.id, c.name, 'ci-name', uid)}<span class="ci-time">${esc(c.time)}</span></div>
+      <div class="ci-top">${dot}${peerNick(c.id, c.name, 'ci-name', uid)}<span class="ci-time">${esc(fpTime(c.time))}</span></div>
       <div class="ci-bot"><span class="ci-prev">${esc(c.preview.replace(/╭─\s*⤸[\s\S]*?╰\s?/, '↩ ') || 'Изображение')}</span>
         <span class="ci-flags">${m.muted ? icon('bellOff', 14) : ''}${m.pinned ? icon('pin', 14) : ''}${c.unread ? '<span class="udot"></span>' : ''}</span></div>
     </div>`;
@@ -574,6 +574,8 @@ function onMessages(list) {
   const confirmed = [];
   for (const m of fresh) {
     V.ids.add(m.id);
+    // сообщение без своего времени (продолжение группы) только что пришло — показываем время прихода, а не начала группы
+    if (!m.exact && !isMine(m) && Date.now() - (m.ts || 0) > 90e3) m.ts = Date.now();
     V.msgs.push(m);
     if (isMine(m)) {
       const i = V.pending.findIndex((p) => (m.image ? p.m.image : !p.m.image && stripZW(p.m.text).trim() === stripZW(m.text).trim()));
@@ -583,6 +585,7 @@ function onMessages(list) {
         if (b) {
           b.dataset.id = m.id;
           b.classList.remove('pending');
+          if (!m.exact || !m.ts) m.ts = Math.max(m.ts || 0, p.m.ts || 0);   // время отправки, а не начала группы
           const mt = b.querySelector('.meta');
           if (mt) mt.innerHTML = `${hhmm(new Date(m.ts || Date.now()))}${icon('checks', 13)}`;
           confirmed.push(m.id);

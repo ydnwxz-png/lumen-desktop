@@ -372,7 +372,26 @@ export function createAccount(transport, { accId = '' } = {}) {
       const p = f.find(([k]) => k === 'price');
       if (!p) throw new Error('У лота нет поля цены');
       p[1] = String(price);
-      return this.lotSave(f);
+      try {
+        return await this.lotSave(f);
+      } catch (e) {
+        if (!/заполните/i.test(e.message)) throw e;
+        // подскажем, какое поле пустое: обычно FunPay добавил в раздел новое обязательное поле
+        let empty = [];
+        try {
+          const ed = await this.lotEditor(lot);
+          empty = ed.ctrls
+            .filter((c) => !c.sys && !c.hidden && !c.disabled && ['text', 'textarea', 'select'].includes(c.kind) && !String(c.value ?? '').trim())
+            .filter((c) => c.lang !== 'en' && !['secrets', 'fields[payment_msg]'].includes(c.base))
+            .map((c) => c.label);
+        } catch {}
+        throw new Error(
+          e.message +
+            (empty.length
+              ? ` Пустое поле в лоте: ${[...new Set(empty)].join(', ')}. Открой лот на FunPay, заполни и сохрани один раз.`
+              : ' Открой лот на FunPay → «Редактировать» → «Сохранить»: FunPay покажет, какое поле не заполнено.'),
+        );
+      }
     },
     openBrowser: (url) => api.app.browser(accId, url),
     me: () => me,
