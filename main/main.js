@@ -222,7 +222,7 @@ handle('club:list', async () => {
 });
 handle('lumen:api', async (p, method, body) => {
   p = String(p || '');
-  if (!/^\/api\/(chat(\/(login|me|send))?|online)(\?|$)/.test(p)) throw new Error('bad path');
+  if (!/^\/api\/(chat(\/(login|verify|me|send))?|online)(\?|$)/.test(p)) throw new Error('bad path');
   let url = LUMEN_API + p;
   if (/^\/api\/(chat|online)(\?|$)/.test(p)) url += (p.includes('?') ? '&' : '?') + 'i=' + lumenIid() + '&c=desk' + lumenPV();
   const post = method === 'POST';
