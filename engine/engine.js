@@ -9,6 +9,7 @@
 //   review {orderId, rating, text, buyer, order} новый или изменённый отзыв
 //   delivered {order, rule, products, left}      товар выдан
 //   deliveryEmpty {order, rule, need, left}      товара не хватило
+//   deliveryFailed {order, rule, file}           выдать не вышло после 5 попыток (товар отложен в файл)
 //   raised {game, title, ok, msg, wait}          лоты подняты / FunPay просит подождать
 //   command {chat, rule, text}                   сработал автоответ
 //   notify {text, from}                          уведомление от плагина
@@ -24,6 +25,17 @@ import { DEFAULTS } from './defaults.js';
 const ORDER_RE = /#([A-Z0-9]{8})\b/;
 const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function writeSafe(file, text) {
+  const tmp = file + '.tmp';
+  const fd = fs.openSync(tmp, 'w');
+  try {
+    fs.writeSync(fd, text);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmp, file);
+}
 
 export class Engine extends EventEmitter {
   /**
@@ -42,7 +54,7 @@ export class Engine extends EventEmitter {
     this.off = new Set(off);
     fs.mkdirSync(path.join(dataDir, 'products'), { recursive: true });
     this.cfgStore = new Store(path.join(dataDir, 'automation.json'), DEFAULTS);
-    this.state = new Store(path.join(dataDir, 'state.json'), { greeted: {}, orders: {}, reminders: [], stats: {} });
+    this.state = new Store(path.join(dataDir, 'state.json'), { greeted: {}, orders: {}, reminders: [], stats: {}, pending: [] });
     this.plugins = new Plugins(this, pluginsDir || path.join(dataDir, 'plugins'));
     this.logFn = log || (() => {});
     this.events = [];
@@ -361,7 +373,8 @@ export class Engine extends EventEmitter {
     }
   }
   setProducts(rule, lines) {
-    fs.writeFileSync(this.productsFile(rule), lines.filter((l) => String(l).trim()).join('\n') + (lines.length ? '\n' : ''));
+    // через временный файл: если выключат свет посреди записи, старый список останется целым
+    writeSafe(this.productsFile(rule), lines.filter((l) => String(l).trim()).join('\n') + (lines.length ? '\n' : ''));
   }
   addProducts(rule, lines) {
     this.setProducts(rule, [...this.products(rule), ...lines]);
@@ -391,7 +404,9 @@ export class Engine extends EventEmitter {
     if (rule.byAmount !== false && !this.infinite(rule)) {
       try {
         need = this.acc.orderAmount(await this.acc.order(o.id));
-      } catch {}
+      } catch (e) {
+        this.log('warn', `#${o.id}: не узнал, сколько штук купили (${e.message}) — выдаю 1, проверь заказ`);
+      }
     }
     let take = [];
     let left = Infinity;
@@ -411,10 +426,52 @@ export class Engine extends EventEmitter {
     try {
       await this.send(o.chatNode, text, 'автовыдача');
     } catch (e) {
-      // не ушло — возвращаем товар обратно
-      if (take.length) this.setProducts(rule, [...take, ...this.products(rule)]);
-      throw e;
+      // Не ушло (или ушло, но FunPay не успел ответить). Товар НЕ возвращаем в общий список —
+      // иначе тот же ключ может достаться другому покупателю. Повторим этому же покупателю.
+      this.state.data.pending.push({ order: { id: o.id, peer: o.peer, desc: o.desc, price: o.price, chatNode: o.chatNode },
+        ruleId: rule.id, text, products: take, left, tries: 1, next: Date.now() + 60e3 });
+      this.state.save();
+      this.log('warn', `Выдача #${o.id} не ушла (${e.message}) — повторю через минуту`);
+      return;
     }
+    await this.afterDeliver(o, rule, take, left);
+  }
+
+  /** Повтор выдач, которые не ушли (раз в минуту, до 5 попыток). */
+  async retryPending() {
+    const st = this.state.data;
+    if (!st.pending?.length) return;
+    const now = Date.now();
+    for (const p of [...st.pending]) {
+      if (p.next > now) continue;
+      const rule = (this.cfg.delivery.rules || []).find((r) => r.id === p.ruleId) || { id: p.ruleId, name: p.order.desc };
+      try {
+        await this.send(p.order.chatNode, p.text, `автовыдача (повтор ${p.tries})`);
+      } catch (e) {
+        p.tries++;
+        if (p.tries <= 5) {
+          p.next = Date.now() + p.tries * 60e3;
+          this.state.save();
+          continue;
+        }
+        st.pending = st.pending.filter((x) => x !== p);
+        this.state.save();
+        let file = '';
+        if (p.products?.length) {
+          file = path.join(this.dir, 'products', 'не-выдано.txt');
+          fs.appendFileSync(file, `#${p.order.id} ${p.order.peer} «${rule.name}»:\n${p.products.join('\n')}\n\n`);
+        }
+        this.log('error', `Выдача #${p.order.id} так и не ушла (${e.message}) — выдай вручную${file ? '. Товар отложен в products/не-выдано.txt' : ''}`);
+        this.emit('deliveryFailed', { order: p.order, rule, file });
+        continue;
+      }
+      st.pending = st.pending.filter((x) => x !== p);
+      this.state.save();
+      await this.afterDeliver(p.order, rule, p.products || [], p.left ?? Infinity).catch((e) => this.log('error', `После выдачи #${p.order.id}: ${e.message}`));
+    }
+  }
+
+  async afterDeliver(o, rule, take, left) {
     this.stat('delivered');
     this.log('info', `Выдал «${rule.name}» по #${o.id}${left !== Infinity ? ` · осталось ${left}` : ''}`);
     const ev = { order: o, rule, products: take, left };
@@ -448,6 +505,7 @@ export class Engine extends EventEmitter {
         await this.send(r.chat, fill(this.cfg.remind.text, this.ctx({ username: r.buyer, orderId: r.id })), 'напоминание').catch(() => {});
       }
     }
+    await this.retryPending();
     if (this.cfg.raise.on && !this.off.has('raise')) await this.raiseDue(false);
     await this.plugins.call('onTick', {});
   }

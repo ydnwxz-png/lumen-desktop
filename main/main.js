@@ -563,9 +563,12 @@ function toastWindow() {
     show: false,
     hasShadow: false,
     thickFrame: false,
+    // Mac: «панель» — может висеть поверх программ во весь экран (видео, игры в окне)
+    ...(isMac ? { type: 'panel' } : {}),
     webPreferences: { preload: path.join(__dirname, 'toast-preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false },
   });
   toastWin.setAlwaysOnTop(true, 'screen-saver');
+  if (isMac) toastWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   toastReady = new Promise((r) => toastWin.webContents.once('did-finish-load', r));
   toastWin.loadFile(path.join(ROOT, 'renderer', 'toast.html'));
   toastWin.on('closed', () => (toastWin = null));
@@ -580,6 +583,9 @@ function placeToast(h) {
   const y = toastCorner.includes('b') ? wa.y + wa.height - h - 8 : wa.y + 8;
   toastWin.setBounds({ x: Math.round(x), y: Math.round(y), width: TW, height: Math.ceil(h) });
   if (!toastWin.isVisible()) toastWin.showInactive();
+  // Windows: программа во весь экран тоже «поверх всех» — поднимаем уведомление над ней
+  toastWin.setAlwaysOnTop(true, 'screen-saver');
+  toastWin.moveTop();
 }
 
 async function toast(p) {

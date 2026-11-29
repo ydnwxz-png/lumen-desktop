@@ -10,9 +10,19 @@ let timer = null;
 
 function load() {
   if (data) return data;
-  try {
-    data = JSON.parse(fs.readFileSync(file(), 'utf8'));
-  } catch {
+  data = null;
+  for (const f of [file(), file() + '.bak']) {     // основной файл битый (выключили свет) — берём копию
+    try {
+      const v = JSON.parse(fs.readFileSync(f, 'utf8'));
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        data = v;
+        break;
+      }
+    } catch {}
+  }
+  if (!data) {
+    // оба файла не читаются: сохраним их для разбора, а не затрём молча
+    for (const f of [file(), file() + '.bak']) if (fs.existsSync(f)) try { fs.copyFileSync(f, f + '.broken-' + Date.now()); } catch {}
     data = {};
   }
   data.accounts ||= [];
@@ -23,10 +33,20 @@ function load() {
 function saveNow() {
   clearTimeout(timer);
   timer = null;
+  if (!data) return;                               // ещё ничего не загружали — нечего писать (иначе запишется null)
   const f = file();
   fs.mkdirSync(path.dirname(f), { recursive: true });
   const tmp = f + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(data));
+  const fd = fs.openSync(tmp, 'w');
+  try {
+    fs.writeSync(fd, JSON.stringify(data));
+    fs.fsyncSync(fd);                              // данные точно на диске, а не в кэше
+  } finally {
+    fs.closeSync(fd);
+  }
+  try {
+    fs.copyFileSync(f, f + '.bak');                // прошлая целая версия — на случай сбоя
+  } catch {}
   fs.renameSync(tmp, f);
 }
 

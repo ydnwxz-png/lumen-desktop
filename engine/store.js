@@ -15,9 +15,15 @@ export class Store {
   constructor(file, defaults = {}) {
     this.file = file;
     let raw = {};
-    try {
-      raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-    } catch {}
+    for (const f of [file, file + '.bak']) {      // основной файл битый (выключили свет) — берём копию
+      try {
+        const v = JSON.parse(fs.readFileSync(f, 'utf8'));
+        if (v && typeof v === 'object') {
+          raw = v;
+          break;
+        }
+      } catch {}
+    }
     this.data = merge(structuredClone(defaults), raw);
     this.timer = null;
   }
@@ -30,7 +36,16 @@ export class Store {
     this.timer = null;
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), { mode: 0o600 });
+    const fd = fs.openSync(tmp, 'w', 0o600);
+    try {
+      fs.writeSync(fd, JSON.stringify(this.data, null, 2));
+      fs.fsyncSync(fd);                            // данные точно на диске, а не в кэше
+    } finally {
+      fs.closeSync(fd);
+    }
+    try {
+      fs.copyFileSync(this.file, this.file + '.bak');
+    } catch {}
     fs.renameSync(tmp, this.file);
   }
 }

@@ -64,7 +64,7 @@ async function attach(accId, session, mode) {
     return out;
   };
   const engine = new Engine({ account, dataDir: path.join(app.getPath('userData'), 'automation', String(me.userId)), pluginsDir: pluginsDir(), off: ['raise'], accounts });
-  for (const ev of ['message', 'order', 'orderStatus', 'review', 'delivered', 'deliveryEmpty', 'command', 'notify', 'status', 'log']) {
+  for (const ev of ['message', 'order', 'orderStatus', 'review', 'delivered', 'deliveryEmpty', 'deliveryFailed', 'command', 'notify', 'status', 'log']) {
     engine.on(ev, (data) => emit({ type: ev, data: slim(ev, data) }));
   }
   cur = { accId, engine };
@@ -77,6 +77,7 @@ async function attach(accId, session, mode) {
 function slim(ev, d) {
   if (!d) return d;
   if (ev === 'delivered' || ev === 'deliveryEmpty') return { order: d.order, rule: { id: d.rule.id, name: d.rule.name }, left: d.left === Infinity ? null : d.left, need: d.need };
+  if (ev === 'deliveryFailed') return { order: d.order, rule: { id: d.rule.id, name: d.rule.name }, file: !!d.file };
   if (ev === 'review') return { orderId: d.orderId, rating: d.rating, text: d.text, buyer: d.buyer };
   if (ev === 'command') return { chat: d.chat, text: d.text, rule: { triggers: d.rule.triggers } };
   if (ev === 'message') return { chat: d.chat, text: d.text, author: d.author };
