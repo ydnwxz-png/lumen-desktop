@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { app, shell } = require('electron');
+const license = require('./license');
 
 const ROOT = path.join(__dirname, '..');
 const mod = (p) => import(pathToFileURL(path.join(ROOT, p)).href);
@@ -14,6 +15,19 @@ let emit = () => {};
 let accountsList = () => []; // [{ id, userId, username, session }] — из main.js
 const accCache = new Map(); // id → account
 let gen = 0;
+let licTimer = null;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// перепроверить ключи платных плагинов; поменялось — включить/выключить плагины и обновить окно
+async function licTick(force) {
+  if (!cur) return;
+  const e = cur.engine;
+  const before = e.plugins.licSnapshot();
+  const changed = await license.checkAll(e.plugins.fp(), force).catch(() => false);
+  if (!cur || cur.engine !== e) return;
+  await e.plugins.licSync(before);
+  if (changed || force) emit({ type: 'plugins' });
+}
 
 const pluginsDir = () => path.join(app.getPath('userData'), 'plugins');
 
@@ -68,8 +82,22 @@ async function attach(accId, session, mode) {
     engine.on(ev, (data) => emit({ type: ev, data: slim(ev, data) }));
   }
   cur = { accId, engine };
+  // платные плагины работают только с ключом. Свойство нельзя перезаписать из другого плагина
+  Object.defineProperty(engine.plugins, 'license', { value: license, writable: false, configurable: false, enumerable: true });
+  engine.plugins.licFp = String(me.userId);
   await engine.plugins.loadAll();
+  // ключи проверяем до запуска (но не дольше 8 с — без интернета работает сохранённая проверка)
+  const lic = license.checkAll(me.userId).catch(() => false);
+  await Promise.race([lic, sleep(8000)]);
   await syncMode(mode);
+  const snap = engine.plugins.licSnapshot();
+  lic.then(async () => {
+    if (cur?.engine !== engine) return;
+    await engine.plugins.licSync(snap);
+    emit({ type: 'plugins' });
+  });
+  clearInterval(licTimer);
+  licTimer = setInterval(() => licTick(false), 30 * 60e3);
   return info();
 }
 
@@ -93,6 +121,8 @@ async function syncMode(mode) {
 }
 
 async function detach() {
+  clearInterval(licTimer);
+  licTimer = null;
   if (cur?.engine.running) await cur.engine.stop().catch(() => {});
   try {
     cur?.engine.plugins.flush();
@@ -148,6 +178,35 @@ module.exports = {
         throw new Error('Плагин не загрузился: ' + p.error);
       }
     }
+    // ── ключи платных плагинов ──
+    if (action === 'key' || action === 'bykey') {
+      const fp = e.plugins.fp();
+      if (!fp) throw new Error('Сначала войди в аккаунт FunPay');
+      const before = e.plugins.licSnapshot();
+      const r = await license.activate(action === 'key' ? id : null, action === 'key' ? a : id, fp);
+      if (!e.plugins.list.has(r.id) || action === 'bykey') {   // плагина ещё нет или «по ключу» — скачиваем последнюю версию
+        const f = await license.download(r.id, fp);
+        const old = e.plugins.list.get(r.id);
+        const p = await e.plugins.install(old?.file || f.filename, f.code);
+        if (p.error) throw new Error('Плагин не загрузился: ' + p.error);
+      }
+      e.plugins.cfg(r.id).on = true;
+      e.plugins.saveConf();
+      await e.plugins.licSync(before);
+      return Object.assign(info(), { added: r.id, name: r.name });
+    }
+    if (action === 'unkey') {
+      const before = e.plugins.licSnapshot();
+      license.forget(id);
+      await e.plugins.licSync(before);
+    }
+    if (action === 'update') {
+      const f = await license.download(id, e.plugins.fp());
+      const old = e.plugins.list.get(id);
+      const p = await e.plugins.install(old?.file || f.filename, f.code);
+      if (p.error) throw new Error('Новая версия не загрузилась: ' + p.error);
+    }
+    if (action === 'liccheck') await licTick(true);
     if (action === 'folder') {
       preparePlugins();
       shell.openPath(pluginsDir());

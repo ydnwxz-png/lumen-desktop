@@ -609,12 +609,21 @@ ipcMain.on('toast:empty', () => {
   }, 20000);
 });
 
+// Окно входа представляется тем, что оно есть: Chrome этой версии на этой системе (Mac/Windows).
+// Раньше там был «Chrome на Windows» даже на Маке — Cloudflare видел несовпадение и не пускал (ошибка 600010).
+function browserUA() {
+  const ua = (app.userAgentFallback || '').replace(/\s(Electron|lumen|Lumen)\/\S+/g, '').trim();
+  return /Chrome\/\d/.test(ua) ? ua : UA;
+}
+const CF_BLOCK = /600010|Устранение неполадок|Sorry, you have been blocked|Attention Required|Troubleshooting/i;
+
 // Вход через браузер: обычная страница входа FunPay, ловим куку golden_key.
 function loginViaBrowser() {
   return new Promise((resolve, reject) => {
     const part = 'fplogin-' + Date.now();
     const ses = session.fromPartition(part);
-    ses.setUserAgent(UA);
+    const LOGIN_UA = browserUA();
+    ses.setUserAgent(LOGIN_UA);
     const w = new BrowserWindow({
       width: 520,
       height: 760,
@@ -634,13 +643,28 @@ function loginViaBrowser() {
       const list = await ses.cookies.get({ domain: 'funpay.com' }).catch(() => []);
       const cookies = {};
       for (const c of list) if (c.name !== 'golden_key') cookies[c.name] = c.value;
+      clearInterval(cfTimer);
       if (!w.isDestroyed()) w.close();
-      resolve({ gk, cookies, ua: UA });
+      resolve({ gk, cookies, ua: LOGIN_UA });
     };
+    // защита Cloudflare не пустила — закрываем окно и подсказываем вход по ключу
+    let cfBlocked = false;
+    const cfTimer = setInterval(async () => {
+      if (done || w.isDestroyed()) return clearInterval(cfTimer);
+      const t = await w.webContents.executeJavaScript('document.title + "\\n" + (document.body ? document.body.innerText.slice(0, 3000) : "")', true).catch(() => '');
+      if (CF_BLOCK.test(t) && !/golden_key/.test(t)) {
+        cfBlocked = true;
+        clearInterval(cfTimer);
+        done = true;
+        if (!w.isDestroyed()) w.close();
+        reject(new Error('CF: FunPay не пустил через окно входа (это его защита от ботов). Войди по ключу — как его взять, написано ниже.'));
+      }
+    }, 2500);
     ses.cookies.on('changed', (_e, c, _cause, removed) => {
       if (!removed && c.name === 'golden_key' && c.value) finish(c.value);
     });
     w.on('closed', () => {
+      clearInterval(cfTimer);
       if (!done) reject(new Error('Окно входа закрыто'));
     });
     w.loadURL('https://funpay.com/account/login');

@@ -21,6 +21,39 @@ export class Plugins {
     // Вкл/выкл, настройки и данные плагинов — общие для всех аккаунтов (раньше были у каждого аккаунта свои,
     // и при смене аккаунта плагин «выключался»). Переносим старые настройки текущего аккаунта один раз.
     this.shared = new Store(path.join(dir, '.lumen', 'plugins.json'), { plugins: {} });
+    // ключи платных плагинов: main/license.js подставляет { isPaid, allowed, state }. Нет — все плагины бесплатные (тесты, движок без окна)
+    this.license = null;
+    this.licFp = null;   // ID аккаунта FunPay, к которому привязываются ключи (тот, под которым работает автоматика)
+  }
+
+  fp() {
+    return String(this.e.me?.userId ?? this.licFp ?? '');
+  }
+
+  /** Платный плагин работает только с действующим ключом на этом аккаунте FunPay и ПК. */
+  licensed(id) {
+    return !this.license || this.license.allowed(id, this.fp());
+  }
+
+  /** Что сейчас можно запускать: { id: true/false } — до и после проверки ключей, чтобы вызвать onStart / onStop. */
+  licSnapshot() {
+    const out = {};
+    for (const p of this.list.values()) out[p.id] = this.enabled(p.id);
+    return out;
+  }
+
+  async licSync(before) {
+    for (const p of this.list.values()) {
+      const was = !!before[p.id], now = this.enabled(p.id);
+      if (was === now) continue;
+      const hook = now ? 'onStart' : 'onStop';
+      if (typeof p.plugin[hook] !== 'function') continue;
+      try {
+        await withTimeout(Promise.resolve(p.plugin[hook].call(p.plugin, {}, this.api(p.id))), TIMEOUT);
+      } catch (err) {
+        this.e.log('error', `Плагин «${p.meta.name}»: ${err.message || err}`);
+      }
+    }
   }
 
   // старые настройки плагинов из настроек аккаунта → в общие (только то, чего там ещё нет)
@@ -57,7 +90,7 @@ export class Plugins {
   }
 
   enabled(id) {
-    return !!this.conf[id]?.on && !this.list.get(id)?.error;
+    return !!this.conf[id]?.on && !this.list.get(id)?.error && this.licensed(id);
   }
 
   settings(id) {
@@ -119,7 +152,8 @@ export class Plugins {
   }
 
   all() {
-    return [...this.list.values()].map((p) => ({ id: p.id, file: p.file, ...p.meta, on: this.enabled(p.id), error: p.error, values: this.settings(p.id) }));
+    return [...this.list.values()].map((p) => ({ id: p.id, file: p.file, ...p.meta, on: this.enabled(p.id), want: !!this.conf[p.id]?.on, error: p.error, values: this.settings(p.id),
+      lic: this.license ? this.license.state(p.id, this.fp()) : null }));
   }
 
   api(id) {
@@ -143,7 +177,12 @@ export class Plugins {
       fill: (text, ctx) => fill(text, { myName: e.me?.username, ...ctx }),
       chatWith: (userId) => e.acc.chatWith(userId),
       // все аккаунты, добавленные в Lumen: [{ id, userId, username, active, account }]
-      accounts: async () => (e.accountsFn ? e.accountsFn() : [{ id: '', userId: e.me?.userId, username: e.me?.username, active: true, account: e.acc }]),
+      accounts: async () => {
+        const list = e.accountsFn ? await e.accountsFn() : [{ id: '', userId: e.me?.userId, username: e.me?.username, active: true, account: e.acc }];
+        // платный плагин: 1 ключ = 1 аккаунт FunPay — другие аккаунты ему не видны
+        if (this.license?.isPaid(id)) return list.filter((a) => String(a.userId) === this.fp());
+        return list;
+      },
       storage: {
         get: (k, d) => (entry.store.data[k] === undefined ? d : entry.store.data[k]),
         set: (k, v) => {
@@ -190,6 +229,7 @@ export class Plugins {
     const p = this.list.get(id);
     if (!p) throw new Error('Плагин не найден');
     if (on && p.error) throw new Error('Плагин с ошибкой: ' + p.error);
+    if (on && !this.licensed(id)) throw new Error('Это платный плагин — сначала введи ключ');
     const was = this.enabled(id);
     this.cfg(id).on = !!on;
     this.saveConf();
@@ -213,13 +253,20 @@ export class Plugins {
     if (Buffer.byteLength(code) > 2 * 1024 * 1024) throw new Error('Файл больше 2 МБ');
     fs.mkdirSync(this.dir, { recursive: true });
     const name = path.basename(fileName).replace(/[^\w.\-]+/g, '_');
-    const old = [...this.list.values()].find((p) => p.file === name);
+    // тот же файл — или тот же плагин в файле с другим именем (из бота приходит eneba-tracker-1.8.0.js вместо …-1.7.0.js)
+    const peek = (/^\s{0,4}id\s*:\s*['"]([\w-]{1,40})['"]/m.exec(code) || [])[1];
+    const old = [...this.list.values()].find((p) => p.file === name) || (peek ? this.list.get(safeId(peek)) : null);
     const wasOn = !!(old && this.enabled(old.id));
     if (wasOn) await this.setEnabled(old.id, false);
     if (old?.store?.timer) old.store.flush();   // данные старой версии — на диск, чтобы новая их увидела
     fs.writeFileSync(path.join(this.dir, name), code);
     const entry = await this.load(name);
     if (old && old.id !== entry.id) this.list.delete(old.id);
+    if (old && old.file !== name && old.id === entry.id) {   // старый файл этого плагина больше не нужен — иначе после перезапуска загрузятся оба
+      try {
+        fs.unlinkSync(path.join(this.dir, old.file));
+      } catch {}
+    }
     if (!entry.error && wasOn) await this.setEnabled(entry.id, true);
     return entry;
   }
