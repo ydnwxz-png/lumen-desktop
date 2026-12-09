@@ -139,6 +139,8 @@ html img.lm-fr.lm-fr { background-image: linear-gradient(#2a2d36, #2a2d36), coni
 :is(.chat-head .nm, .prof-name):has(.lm-deco) { overflow: visible !important; }
 .chat-head .nm .lm-fx, .ci-top .lm-fx { margin-top: -.25em !important; margin-bottom: -.25em !important; }
 .av.lm-fr > img { border-radius: 50%; }
+.lc-av.lm-fr > img, .lc-av.lm-frx-host > img { border-radius: 50%; }
+.lc-av.lm-frx-host { overflow: visible; }
 
 /* шапка чата: ник, значки и подпись — одной строкой, шапка не растёт */
 .chat-head .nm:has(.lm-fx, .lm-deco) { display: flex; align-items: center; gap: 0; min-width: 0; white-space: nowrap; }

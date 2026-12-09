@@ -11,7 +11,7 @@ import { S, persist } from '../core/state.js';
 
 const BOT = 'Lumenfx_bot';
 const TOK = 'lumenChatTok';
-const CL = { app: ['📱', 'Приложение на телефон'], ext: ['🧩', 'Расширение'], desk: ['💻', 'Lumen Desktop'] };
+const CL = { app: ['📱', 'Пишет с телефона'], ext: ['🧩', 'Пишет из расширения Lumen'], desk: ['💻', 'Пишет из Lumen Desktop'] };
 const api = (p, m, b) => (window.api?.lumen ? window.api.lumen(p, m, b) : Promise.resolve({ status: 0, j: null }));
 
 const V = { vstep: '', msgs: [], lastId: 0, firstId: 0, ds: 0, tok: null, reply: null, loginN: null, shown: false, loaded: false, timer: null, loginT: null, oldBusy: false };
@@ -56,7 +56,7 @@ export function mountLchat(c) {
     <div class="page-head"><h1>Общий чат</h1><span class="grow"></span></div>
     <div class="lc-top" data-top><span class="lc-dot"></span><span>подключаюсь…</span></div>
     <div class="lc-pin" data-pin hidden></div>
-    <div class="lc-box" data-box></div>
+    <div class="lc-box no-lmb" data-box></div>
     <div class="lc-bottom" data-bottom></div>
   </div>`;
   box = $('[data-box]', root);

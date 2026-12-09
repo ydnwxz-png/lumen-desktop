@@ -578,7 +578,10 @@ function onMessages(list) {
     if (!m.exact && !isMine(m) && Date.now() - (m.ts || 0) > 90e3) m.ts = Date.now();
     V.msgs.push(m);
     if (isMine(m)) {
-      const i = V.pending.findIndex((p) => (m.image ? p.m.image : !p.m.image && stripZW(p.m.text).trim() === stripZW(m.text).trim()));
+      // FunPay может поменять пробелы и переносы в длинном сообщении — сравниваем без них;
+      // не совпало — это наше же сообщение, которое FunPay уже принял (самое старое из отправленных)
+      let i = V.pending.findIndex((p) => (m.image ? p.m.image : !p.m.image && sameText(p.m.text, m.text)));
+      if (i < 0) i = V.pending.findIndex((p) => !p.failed && !p.m.image === !m.image && Date.now() - p.m.ts < 120e3);
       if (i >= 0) {
         const p = V.pending.splice(i, 1)[0];
         const b = innerEl.querySelector(`[data-id="${p.m.id}"]`);
@@ -877,6 +880,9 @@ function submit() {
   s.classList.add('fly');
 }
 
+const normText = (t) => stripZW(String(t || '')).replace(/\s+/g, '').toLowerCase();
+const sameText = (a, b) => normText(a) === normText(b);
+
 let pid = 0;
 function addPending(m) {
   const p = { m: { id: 'p' + ++pid, authorId: String(S.me.userId), author: S.me.username, ts: Date.now(), pending: true, ...m } };
@@ -891,6 +897,7 @@ async function sendText(text, p) {
   p ||= addPending({ text });
   try {
     await S.backend.send(node, text);
+    p.sent = Date.now();
     const b = innerEl?.querySelector(`[data-id="${p.m.id}"] .meta`);
     if (b) b.innerHTML = `${hhmm(new Date())}${icon('check', 13)}`;
     pollNow();
@@ -905,6 +912,7 @@ async function sendImage(file, p) {
   p ||= addPending({ text: '', image: url, thumb: url, file });
   try {
     await S.backend.sendImage(node, file);
+    p.sent = Date.now();
     pollNow();
   } catch (e) {
     markFailed(p, e);

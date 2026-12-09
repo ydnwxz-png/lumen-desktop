@@ -313,6 +313,14 @@ export function createAccount(transport, { accId = '' } = {}) {
       }
       return { id: '', url: v.url ? this.url(v.url) : `https://funpay.com/lots/${f.node}/trade` };
     },
+    /** Свежий баланс из шапки FunPay (без перезахода) */
+    async balance() {
+      const r = await get('/account/balance');
+      if (r.status >= 400) throw new Error(`HTTP ${r.status}`);
+      const m = /class="[^"]*\bbadge-balance\b[^"]*"[^>]*>([^<]*)</.exec(r.text);
+      if (!m) return null;
+      return m[1].replace(/&nbsp;|&#160;/g, ' ').replace(/&#8381;/g, '₽').replace(/\s+/g, ' ').trim();
+    },
     async withdrawRate() {
       const r = await get('/account/balance');
       if (r.status >= 400) throw new Error(`Страница баланса не открылась (HTTP ${r.status})`);

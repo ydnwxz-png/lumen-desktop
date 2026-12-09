@@ -38,6 +38,36 @@ setInterval(() => {
   }
 }, 15000);
 
+// Баланс: обновляем только цифру, без перезахода. После заказа/подтверждения/возврата — сразу,
+// иначе раз в минуту, пока окно перед глазами (в фоне — раз в 3 минуты).
+let balAt = 0;
+let balBusy = false;
+let balTimer = null;
+export async function refreshBalance() {
+  const be = S.backend;
+  if (balBusy || !be?.balance || !S.me || S.demo) return;
+  balBusy = true;
+  balAt = Date.now();
+  try {
+    const b = await be.balance();
+    if (b && be === S.backend && S.me && b !== S.me.balance) {
+      S.me = { ...S.me, balance: b };
+      bus.emit('me');
+    }
+  } catch {
+  } finally {
+    balBusy = false;
+  }
+}
+export function balanceSoon(ms = 2500) {
+  clearTimeout(balTimer);
+  balTimer = setTimeout(refreshBalance, ms);
+}
+setInterval(() => {
+  if (!S.me || S.demo) return;
+  if (Date.now() - balAt > (reallyFocused() ? 60e3 : 180e3)) refreshBalance();
+}, 15000);
+
 export const setOpenProvider = (fn) => (provider = fn);
 
 export async function start() {
@@ -51,6 +81,7 @@ export async function start() {
   CS.error = '';
   CS.chats = [];
   CS.loaded = false;
+  balAt = Date.now();
   seen = new Set((await persist.get('seen:' + (S.accId || 'demo'), [])) || []);
   loop();
 }
@@ -181,6 +212,7 @@ async function checkReadElsewhere(items) {
 function incoming(c, isNew) {
   const m = meta(c.id);
   const isOrder = /оплатил заказ|paid for order/i.test(c.preview);
+  if (/оплатил заказ|подтвердил|вернул деньги|возврат|paid for order|confirmed|refund/i.test(c.preview || '')) balanceSoon();
   bus.emit('incoming', c);
   const open = provider().node === c.id && reallyFocused() && S.view === 'chats';
   const dnd = dndTick();

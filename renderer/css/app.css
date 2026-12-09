@@ -673,6 +673,10 @@ html[data-idle] *, html[data-idle] *::before, html[data-idle] *::after { animati
 .login-box .key-wrap .btn { position: absolute; right: 6px; top: 7px; width: auto; }
 .login-err { color: var(--bad); font-size: 12.5px; min-height: 0; }
 .login-help { font-size: 12px; color: var(--text-3); line-height: 1.5; }
+.login-help summary { cursor: pointer; color: var(--text-2); width: max-content; margin: 0 auto; }
+.login-help[open] summary { margin-bottom: 6px; }
+.login-help ol { text-align: left; margin: 0 0 6px; padding-left: 20px; }
+.login-help li { margin: 2px 0; }
 .login-foot { margin-top: 18px; font-size: 12px; color: var(--text-3); }
 .login-foot button { color: var(--a1); font-weight: 600; }
 .feature-row { display: flex; justify-content: center; gap: 18px; margin-top: 26px; color: var(--text-3); font-size: 12px; flex-wrap: wrap; }
@@ -692,6 +696,8 @@ body:has(#login) #app { visibility: hidden; }
 .feat:hover, .plug:hover { transform: translateY(-2px); border-color: var(--line-2); }
 .feat.on, .plug.on { border-color: rgba(var(--a-rgb), .35); box-shadow: inset 0 0 40px -24px rgba(var(--a-rgb), .7); }
 .plug.bad { border-color: rgba(248, 113, 113, .4); }
+.plug-lic { display: flex; align-items: center; gap: 7px; font-size: 12px; padding: 7px 10px; border-radius: 10px; background: rgba(var(--a-rgb), .08); color: var(--text-2); }
+.plug-lic.no { background: rgba(248, 113, 113, .1); color: var(--bad); }
 .feat p, .plug p { margin: 0; font-size: 12.5px; color: var(--text-2); flex: 1; line-height: 1.45; }
 .feat-ic { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; background: var(--hover); color: var(--text-2); flex: none; transition: background .25s, color .25s; }
 .feat.on .feat-ic, .plug.on .feat-ic { background: rgba(var(--a-rgb), .15); color: var(--a1); }

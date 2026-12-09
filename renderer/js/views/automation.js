@@ -94,6 +94,7 @@ function onEvent(ev) {
     if (S.view === 'auto') renderLog();
   }
   if (ev.type === 'status' && data && S.view === 'auto') refresh();
+  if (ev.type === 'plugins') refresh();   // ключи платных плагинов перепроверены — обновить карточки и меню слева
 }
 
 async function save(cfg) {
@@ -163,6 +164,7 @@ function draw(p) {
     <div class="page-head" style="margin:26px 0 12px"><h2 style="margin:0;font-size:19px">Плагины</h2><span class="dim" style="font-size:12.5px">свои и чужие .js — у каждого может быть своя страница слева</span><span class="grow"></span>
       <button class="btn sm" data-pfolder>${icon('folder', 15)}Папка</button>
       <button class="btn sm" data-preload>${icon('refresh', 15)}Перезагрузить</button>
+      <button class="btn sm" data-pbykey data-tip="Купил плагин в боте Lumen? Введи ключ — плагин скачается и включится сам">${icon('lock', 15)}По ключу</button>
       <button class="btn sm pri" data-pinstall>${icon('plus', 15)}Установить</button>
       <input type="file" accept=".js,.mjs,.cjs" hidden data-pfile></div>
     <div class="plug-grid stagger" data-plugins></div>
@@ -221,6 +223,7 @@ function draw(p) {
     }
   };
   $('[data-pfolder]', body).onclick = () => AUTO().plugin('folder');
+  $('[data-pbykey]', body).onclick = () => keyModal(null);
   $('[data-preload]', body).onclick = (e) => busy(e.currentTarget, AUTO().plugin('reload').then(setData, (x) => err('Ошибка', x)));
 }
 
@@ -230,11 +233,18 @@ function renderPlugins() {
   const list = data.plugins || [];
   box.innerHTML = list.length ? '' : `<div class="dim" style="padding:10px 2px">Плагинов нет. Нажми «Установить» и выбери файл .js — или положи его в папку.</div>`;
   for (const p of list) {
+    const L = p.lic;                     // платный плагин: { key, ok, msg, latest }
+    const locked = !!(L && !L.ok);
+    const upd = L && L.ok && L.latest && newer(L.latest, p.version);
+    const licRow = !L ? '' : `<div class="plug-lic ${L.ok ? 'ok' : 'no'}">${icon('lock', 13)}<span class="grow ell">${L.ok ? 'Ключ ' + esc(L.key.slice(0, 9)) + '…' : esc(L.msg || 'Нужен ключ')}</span></div>`;
     const card = el(`<div class="plug ${p.on ? 'on' : ''} ${p.error ? 'bad' : ''}">
-      <div class="row"><span class="feat-ic">${icon(p.error ? 'alert' : 'layers', 17)}</span><div class="grow" style="min-width:0"><b class="ell" style="display:block">${esc(p.name)}</b><span class="dim" style="font-size:11.5px">${esc(p.version)}${p.author ? ' · ' + esc(p.author) : ''}</span></div></div>
-      <p>${esc(p.error ? 'Ошибка: ' + p.error : p.description || 'Без описания')}</p>
-      <div class="row">${p.settings.length ? `<button class="btn sm" data-set>${icon('settings', 14)}Настройки</button>` : ''}<button class="ibtn" data-del data-tip="Удалить">${icon('trash', 15)}</button><span class="grow"></span></div></div>`);
-    if (!p.error)
+      <div class="row"><span class="feat-ic">${icon(p.error ? 'alert' : L ? 'lock' : 'layers', 17)}</span><div class="grow" style="min-width:0"><b class="ell" style="display:block">${esc(p.name)}</b><span class="dim" style="font-size:11.5px">${esc(p.version)}${p.author ? ' · ' + esc(p.author) : ''}${L ? ' · платный' : ''}</span></div></div>
+      <p>${esc(p.error ? 'Ошибка: ' + p.error : p.description || 'Без описания')}</p>${licRow}
+      <div class="row">${p.settings.length ? `<button class="btn sm" data-set>${icon('settings', 14)}Настройки</button>` : ''}${L ? `<button class="btn sm ${locked ? 'pri' : ''}" data-key>${icon('lock', 14)}${locked ? 'Ввести ключ' : 'Ключ'}</button>` : ''}${upd ? `<button class="btn sm pri" data-upd>${icon('refresh', 14)}v${esc(L.latest)}</button>` : ''}<button class="ibtn" data-del data-tip="Удалить">${icon('trash', 15)}</button><span class="grow"></span></div></div>`);
+    card.querySelector('[data-key]') && (card.querySelector('[data-key]').onclick = () => keyModal(p));
+    card.querySelector('[data-upd]') && (card.querySelector('[data-upd]').onclick = (e) =>
+      busy(e.currentTarget, AUTO().plugin('update', p.id)).then((d) => (setData(d), ok('Плагин обновлён', `${p.name} v${L.latest}`)), (x) => err('Не обновился', x)));
+    if (!p.error && !locked)
       card.querySelector('.row:last-child').append(
         switchEl(p.on, async (v) => {
           try {
@@ -475,6 +485,53 @@ async function editRule(cfg, r, after, isNew = false) {
       m.close();
       after?.();
     });
+}
+
+const newer = (a, b) => {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+};
+const BOT_PLUGINS = 'https://t.me/Lumenfx_bot?start=myplugins';
+
+// Ключ платного плагина. p = null — «По ключу»: плагин сам скачается по ключу
+function keyModal(p) {
+  const L = p?.lic || {};
+  const m = modal(`<div style="padding:22px"><div class="row" style="margin-bottom:10px"><h3 class="grow" style="margin:0">${p ? 'Ключ — ' + esc(p.name) : 'Плагин по ключу'}</h3><button class="ibtn" data-close>${icon('x', 18)}</button></div>
+    <p class="dim" style="margin:0 0 12px;font-size:13px;line-height:1.5">${p ? '' : 'Купил плагин в боте Lumen — введи ключ, плагин скачается и включится сам.<br>'}Ключ привяжется к аккаунту FunPay, в котором ты сейчас, и к этому компьютеру.</p>
+    <input class="input" data-k placeholder="LMN-XXXX-XXXX-XXXX" value="${esc(L.key || '')}" spellcheck="false" style="width:100%;font-family:monospace;letter-spacing:.5px">
+    ${L.msg && !L.ok ? `<div style="margin-top:10px;font-size:12.5px;color:var(--bad)">${esc(L.msg)}</div>` : ''}
+    <div class="dim" style="margin-top:10px;font-size:12px">Купить, найти свой ключ или отвязать его от старого ПК — в <a href="#" data-bot>боте Lumen → 🧩 Плагины</a>.</div>
+    <div class="modal-acts">${L.key ? '<button class="btn ghost" data-forget>Убрать ключ</button><span class="grow"></span>' : ''}<button class="btn ghost" data-close>Отмена</button><button class="btn pri" data-save>Активировать</button></div></div>`);
+  const inp = m.el.querySelector('[data-k]');
+  setTimeout(() => inp.focus(), 50);
+  m.el.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => m.close()));
+  m.el.querySelector('[data-bot]').onclick = (e) => (e.preventDefault(), window.api?.app.open(BOT_PLUGINS));
+  const go = async (e) => {
+    const key = inp.value.trim();
+    if (!key) return inp.focus();
+    try {
+      const d = await busy(e.currentTarget || m.el.querySelector('[data-save]'), AUTO().plugin(p ? 'key' : 'bykey', p ? p.id : key, p ? key : undefined));
+      m.close();
+      setData(d);
+      ok('Ключ принят', p ? `«${p.name}» включён` : `«${d.name || d.added}» скачан и включён`);
+    } catch (x) {
+      err('Ключ не подошёл', x);
+    }
+  };
+  m.el.querySelector('[data-save]').onclick = go;
+  inp.onkeydown = (e) => e.key === 'Enter' && go({ currentTarget: m.el.querySelector('[data-save]') });
+  const fg = m.el.querySelector('[data-forget]');
+  if (fg)
+    fg.onclick = async () => {
+      if (!(await confirmBox('Убрать ключ с этого ПК?', 'Плагин выключится. Привязка на сервере останется — чтобы перенести ключ на другой ПК, нажми «Отвязать» в боте.', { yes: 'Убрать', danger: true }))) return;
+      try {
+        setData(await AUTO().plugin('unkey', p.id));
+        m.close();
+      } catch (x) {
+        err('Не получилось', x);
+      }
+    };
 }
 
 function pluginSettings(p) {

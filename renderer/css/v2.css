@@ -684,3 +684,6 @@ body:has(.scrim, .pop2, .modal-wrap) .lx .topbar, body:has(.scrim, .pop2, .modal
 .sv-k { container-type: inline-size; }
 .sv-k .v { font-size: clamp(18px, 13cqi, 31px); }
 .home-kpis .sv-k .v { font-size: clamp(17px, 12cqi, 27px); }
+
+/* 1.9.32: место под полосу прокрутки всегда занято — страница не дёргается влево, когда контент подгрузился и появился скролл */
+.page, .home, .set-page, .set-nav, .clist-items, .drawer-body, .msgs, .hc-wal, .cinfo, .lc-box, .qc-msgs, .pal-list, .nt-list, .gp-list, .sp-list, .auto-log, #login { scrollbar-gutter: stable; }

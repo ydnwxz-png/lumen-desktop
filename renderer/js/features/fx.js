@@ -82,7 +82,7 @@ function undo(el) {
 
 // где ник: крупно с частицами (шапка чата, профиль) или мелко (списки, сообщения)
 const kindOf = (el) => (el.closest('.chat-head, .prof-name') ? 'big' : 'list');
-const placeOf = (el) => (el.closest('.prof-name') ? 'profile' : el.closest('.chat-head') ? 'head' : el.closest('.grp-name') ? 'chat' : el.closest('.ci') ? 'contact' : 'list');
+const placeOf = (el) => (el.closest('.prof-name') ? 'profile' : el.closest('.chat-head') ? 'head' : el.closest('.grp-name, .lc-head') ? 'chat' : el.closest('.ci') ? 'contact' : 'list');
 
 function decorate(el, st) {
   const kind = kindOf(el);
@@ -212,7 +212,7 @@ function scan() {
   if (hasAny) document.querySelectorAll('.nick[data-uid]').forEach((el) => map[el.dataset.uid] && want.set(el, map[el.dataset.uid]));
   document.querySelectorAll('.lm-fx').forEach((el) => !want.has(el) && undo(el));
   want.forEach((st, el) => decorate(el, st));
-  document.querySelectorAll('.av[data-uid]').forEach((av) => frame(av, hasAny ? map[av.dataset.uid] : null));
+  document.querySelectorAll('.av[data-uid], .lc-av[data-uid]').forEach((av) => frame(av, hasAny ? map[av.dataset.uid] : null));
   shown = [...want.keys()].slice(0, 120);
   // что-то открылось/закрылось (окно, шторка) — сразу перепроверить, не закрыт ли ник
   live.forEach((el) => el._fx && (el._fx.tick = 0));

@@ -20,7 +20,13 @@ export function showLogin(onDone, { cancelable = false } = {}) {
         <div class="key-wrap"><input class="input" style="height:44px;padding-right:110px" placeholder="Вставь golden_key" data-key spellcheck="false" autocomplete="off"><button class="btn sm ghost" data-paste>${icon('copy', 15)}Вставить</button></div>
         <button class="btn lg" data-keybtn>${icon('key', 17)}Войти по ключу</button>
         <div class="login-err" data-err></div>
-        <div class="login-help">Где взять golden_key: открой funpay.com → F12 → Application → Cookies → <b>golden_key</b>. Ключ хранится только на этом компьютере.</div>
+        <details class="login-help" data-help><summary>Где взять golden_key?</summary>
+          <ol>
+            <li>Открой <b>funpay.com</b> в Chrome и войди в аккаунт</li>
+            <li>Нажми <b>${navigator.userAgent.includes('Mac') ? 'Option + Cmd + I' : 'F12'}</b> → вкладка <b>Application</b> → <b>Cookies</b> → <b>funpay.com</b></li>
+            <li>Скопируй значение <b>golden_key</b> и вставь сюда</li>
+          </ol>
+          Ключ хранится только на этом компьютере. Никому его не отправляй.</details>
       </div>
       <div class="login-foot">${cancelable ? '<button data-cancel>← Назад</button>' : `Просто посмотреть? <button data-demo>Открыть демо</button>`}</div>
       <div class="feature-row"><span>${icon('chat', 15)}Чаты и шаблоны</span><span>${icon('bag', 15)}Сделки</span><span>${icon('rocket', 15)}Автоподнятие</span><span>${icon('sparkles', 15)}Анимированные ники</span></div>
@@ -28,7 +34,14 @@ export function showLogin(onDone, { cancelable = false } = {}) {
   $('.titlebar', box).append(winControls());
   const errEl = $('[data-err]', box);
   const fail = (e) => {
-    errEl.textContent = e.message || String(e);
+    let msg = String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    if (msg.includes('CF: ')) {                // окно входа не пустила защита FunPay — сразу показываем, как войти по ключу
+      msg = msg.slice(msg.indexOf('CF: ') + 4);
+      const h = $('[data-help]', box);
+      if (h) h.open = true;
+      $('[data-key]', box)?.focus();
+    }
+    errEl.textContent = msg;
     $('.login-box', box).animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-8px)' }, { transform: 'translateX(8px)' }, { transform: 'translateX(-4px)' }, { transform: 'none' }], { duration: 380 });
   };
   const done = (v) => {
