@@ -70,6 +70,7 @@ function undo(el) {
   if (rm.length) el.classList.remove(...rm);
   ['--fx1', '--fx2', '--fx3', '--fx1a', '--fx2a', '--fxz', '--fxs', 'padding-top', 'padding-bottom'].forEach((p) => el.style.removeProperty(p));
   delete el.dataset.lmfx;
+  unPc(el._fx);
   delete el._fx;
   live.delete(el);
   if (el._deco) el._deco.remove();
@@ -225,92 +226,114 @@ function schedule() {
   requestAnimationFrame(scan);
 }
 
-// ---------------------------------------------------------------- частицы: один общий слой поверх окна
+// ---------------------------------------------------------------- частицы: у каждого ника свой холст рядом с ником
+// Раньше был один общий слой поверх окна, и каждый кадр он «догонял» ники — при быстрой прокрутке искры отставали.
+// Теперь холст лежит в ближайшем блоке с position (строка чата, карточка) — и программа двигает его вместе с ником сама.
+// Внутрь самого ника холст класть нельзя: ломается градиентный текст.
 
-let layer = null,
-  lctx = null,
-  dpr = 1,
-  drawn = false;
-const erase = [];
-function ensureLayer() {
-  if (layer && layer.isConnected) return;
-  layer = document.createElement('canvas');
-  layer.className = 'lm-fx-layer';
-  layer.setAttribute('aria-hidden', 'true');
-  document.documentElement.appendChild(layer);
-  lctx = layer.getContext('2d');
-  sizeLayer();
-}
-function sizeLayer() {
-  if (!layer) return;
-  dpr = Math.min(2, devicePixelRatio || 1);
-  layer.width = Math.round(innerWidth * dpr);
-  layer.height = Math.round(innerHeight * dpr);
-  lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-}
+let dpr = Math.min(2, devicePixelRatio || 1);
 addEventListener('resize', () => {
-  sizeLayer();
-  live.forEach((el) => el._fx && (el._fx.tick = 0));
+  dpr = Math.min(2, devicePixelRatio || 1);
+  live.forEach((el) => el._fx && ((el._fx.tick = 0), (el._fx.sz = ''), (el._fx.pos = '')));
 });
+
+const NAME_BOX = '.ci-top, .nm, .grp-name, .prof-name';   // эти блоки сами выпускают украшение наружу (fx.css)
+const clipsBox = (cs) => cs.overflowX !== 'visible' || cs.overflowY !== 'visible' || /paint|strict|content/.test(cs.contain || '') || (cs.clipPath && cs.clipPath !== 'none');
+const isBlock = (cs) => cs.position !== 'static' || (cs.transform && cs.transform !== 'none') || (cs.filter && cs.filter !== 'none') || /transform|filter/.test(cs.willChange || '') || /paint|layout|strict|content/.test(cs.contain || '');
+const BAD = /^(TABLE|TBODY|THEAD|TFOOT|TR|UL|OL|DL|SELECT|BUTTON|svg|IMG|CANVAS|INPUT|TEXTAREA)$/i;
+// куда положить холст: ближайший блок с position; блок, который обрезает (список, карточка), — граница: выше не поднимаемся
+function anchorFor(el) {
+  let pick = null;
+  for (let n = el.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+    const cs = getComputedStyle(n);
+    if (clipsBox(cs)) {
+      if (n.matches(NAME_BOX)) { pick = null; continue; }
+      if (pick) return pick;
+      if (isBlock(cs)) return n;
+      return safeAnchor(el, n) || 'clip';
+    }
+    if (!pick && isBlock(cs) && !BAD.test(n.tagName)) pick = n;
+  }
+  return pick || document.body;
+}
+function safeAnchor(el, sc) {
+  const cand = [];
+  for (let n = el.parentElement; n && n !== sc; n = n.parentElement) {
+    const cs = getComputedStyle(n);
+    if (cs.position === 'static' && cs.display !== 'contents' && cs.display !== 'inline' && !BAD.test(n.tagName)) cand.push(n);
+  }
+  for (let i = cand.length - 1; i >= 0; i--) {
+    const n = cand[i], all = n.getElementsByTagName('*');
+    if (all.length > 400) continue;
+    let ok = true;
+    for (let j = 0; j < all.length && ok; j++) if (all[j].tagName !== 'CANVAS' && /absolute|fixed/.test(getComputedStyle(all[j]).position)) ok = false;
+    if (ok) { n.style.position = 'relative'; n.setAttribute('data-lmfx-anchor', ''); return n; }
+  }
+  return null;
+}
+function zOf(el, stop) {
+  let z = 0;
+  for (let n = el; n && n !== stop && n !== document.body; n = n.parentElement) { const v = parseInt(getComputedStyle(n).zIndex, 10); if (!isNaN(v)) z = v; }
+  return Math.max(5, z + 1);
+}
+function mount(el, f) {
+  const a = anchorFor(el);
+  f.mode = a === 'clip' ? 'clip' : 'anchor';
+  f.anchor = a === 'clip' ? document.body : a;
+  if (!f.cv) {
+    f.cv = document.createElement('canvas');
+    f.cv.className = 'lm-fx-pc';
+    f.cv.setAttribute('aria-hidden', 'true');
+    f.ctx = f.cv.getContext('2d');
+  }
+  f.cv.style.zIndex = String(zOf(el, f.anchor));
+  f.cv.style.clipPath = '';
+  f.anchor.appendChild(f.cv);
+  f.docXY = f.anchor === document.body && getComputedStyle(document.body).position === 'static';
+  f.pos = '';
+  f.sz = '';
+}
+const hidePc = (f) => { if (f && f.cv && f.cv.style.display !== 'none') f.cv.style.display = 'none'; };
+const unPc = (f) => { if (f && f.cv) { f.cv.remove(); f.cv = null; } };
+
+// «окна» над текстом всех украшенных ников (координаты экрана): частицы над буквами стираем — ник всегда читается
+function wins() {
+  const out = [];
+  const add = (el) => {
+    if (!el.isConnected) return;
+    const r = el.getBoundingClientRect();
+    if (!r.width || r.bottom < -40 || r.top > innerHeight + 40) return;
+    const f = el._fx;
+    if (f && f.box) out.push([r.left + f.box.dx - 1, r.top + f.box.dy + f.box.h * 0.12, f.box.w + 2, f.box.h * 0.8, el]);
+    else {
+      const fs = el._fs || 14, th = r.height - fs * 0.5;
+      out.push([r.left + fs * 0.4 - 1, r.top + fs * 0.25 + th * 0.12, r.width - fs * 0.8 + 2, th * 0.8, el]);
+    }
+  };
+  shown.forEach(add);
+  live.forEach((el) => { if (!shown.includes(el)) add(el); });
+  return out;
+}
 
 let running = false;
 function loop() {
   if (running) return;
   running = true;
-  ensureLayer();
   let last = performance.now();
   const step = (now) => {
-    for (const el of [...live]) if (!el.isConnected) live.delete(el);
-    if (!live.size) {
-      if (lctx) lctx.clearRect(0, 0, innerWidth, innerHeight);
-      running = false;
-      drawn = false;
-      return;
-    }
-    // частицы рисуем ~30 раз в секунду (а когда окно не в фокусе — ~10): на 120 Гц экранах Mac иначе грелся бы ноутбук
+    for (const el of [...live]) if (!el.isConnected) { unPc(el._fx); live.delete(el); }
+    if (!live.size) { running = false; return; }
+    // частицы рисуем ~30 раз в секунду (а когда окно не в фокусе — ~10): на 120 Гц экранах Mac иначе грелся бы ноутбук.
+    // На место ник холст ставит браузер сам, поэтому при прокрутке это не мешает
     const gap = document.hasFocus() ? 33 : 100;
     if (now - last < gap - 2) return requestAnimationFrame(step);
     const dt = Math.min(6, (now - last) / 16.7);
     last = now;
     if (!document.hidden) {
-      if (drawn) lctx.clearRect(0, 0, innerWidth, innerHeight);
-      drawn = false;
-      erase.length = 0;
+      const er = wins();
       live.forEach((el) => {
-        try {
-          if (draw(el, dt)) drawn = true;
-        } catch {
-          try {
-            lctx.restore();
-          } catch {}
-          lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          live.delete(el);
-        }
+        try { draw(el, dt, er); } catch { const f = el._fx; hidePc(f); unPc(f); live.delete(el); }
       });
-      if (drawn)
-        shown.forEach((el) => {
-          if (live.has(el) || !el.isConnected) return;
-          const r = el.getBoundingClientRect();
-          if (!r.width || r.bottom < 0 || r.top > innerHeight) return;
-          const fs = el._fs || 14;
-          const th = r.height - fs * 0.5;
-          erase.push([r.left + fs * 0.4 - 1, r.top + fs * 0.25 + th * 0.12, r.width - fs * 0.8 + 2, th * 0.8]);
-        });
-      if (erase.length) {
-        lctx.save();
-        lctx.globalCompositeOperation = 'destination-out';
-        lctx.shadowColor = '#000';
-        lctx.shadowBlur = 3;
-        lctx.fillStyle = '#000';
-        for (const [x, y, w, h] of erase) {
-          if (!(w > 2 && h > 2)) continue;
-          lctx.beginPath();
-          if (lctx.roundRect) lctx.roundRect(x, y, w, h, h / 2);
-          else lctx.rect(x, y, w, h);
-          lctx.fill();
-        }
-        lctx.restore();
-      }
     }
     requestAnimationFrame(step);
   };
@@ -396,14 +419,15 @@ function spawn(st, w, h, init, sc, bx, by, bw, bh) {
   return p;
 }
 
-function draw(el, dt) {
+function draw(el, dt, er) {
   const f = el._fx;
   if (!f) return false;
   const st = f.st;
+  if (!f.cv || !f.cv.isConnected || !f.anchor.isConnected || (f.anchor !== document.body && !f.anchor.contains(el))) mount(el, f);
   if (!f.box || f.tick++ % (f.covered ? 10 : 30) === 0) measure(el, f);
   const r = el.getBoundingClientRect();
-  if (!r.width || r.bottom < -40 || r.top > innerHeight + 40 || r.right < -40 || r.left > innerWidth + 40) return false;
-  if (f.covered) return false;
+  if (!r.width || r.bottom < -40 || r.top > innerHeight + 40 || r.right < -40 || r.left > innerWidth + 40) { hidePc(f); return false; }
+  if (f.covered) { hidePc(f); return false; }
   const pad = f.big ? [60, 44] : [40, 30];
   const w = f.box.w + pad[0],
     h = f.box.h + pad[1];
@@ -420,18 +444,27 @@ function draw(el, dt) {
     cr = Math.min(cr, ar.right);
     cb = Math.min(cb, ar.bottom);
   }
-  if (f.clips.length && (cr <= cl || cb <= ct)) return false;
+  if (f.clips.length && (cr <= cl || cb <= ct)) { hidePc(f); return false; }
   const cx = r.left + f.box.dx + f.box.w / 2,
     cy = r.top + f.box.dy + f.box.h / 2;
-  if (cx < cl || cx > cr || cy < ct || cy > cb) return false;
-  const ctx = lctx;
-  ctx.save();
-  if (f.clips.length) {
-    ctx.beginPath();
-    ctx.rect(cl, ct, cr - cl, cb - ct);
-    ctx.clip();
+  if (cx < cl || cx > cr || cy < ct || cy > cb) { hidePc(f); return false; }
+  const W = Math.ceil(w), H = Math.ceil(h), sz = W + 'x' + H + '@' + dpr, cv = f.cv;
+  if (f.sz !== sz) { f.sz = sz; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.width = W + 'px'; cv.style.height = H + 'px'; }
+  // место холста — в координатах опоры: от прокрутки не меняется, поэтому холст едет вместе с ником сам
+  let x, y;
+  if (f.docXY) { x = ox + scrollX; y = oy + scrollY; }
+  else { const an = f.anchor, ar = an.getBoundingClientRect(); x = ox - ar.left - an.clientLeft + an.scrollLeft; y = oy - ar.top - an.clientTop + an.scrollTop; }
+  const pos = Math.round(x * 2) / 2 + ',' + Math.round(y * 2) / 2;
+  if (f.pos !== pos) { f.pos = pos; cv.style.left = x + 'px'; cv.style.top = y + 'px'; }
+  if (cv.style.display === 'none') cv.style.display = '';
+  if (f.mode === 'clip') {
+    const ins = f.clips.length ? `inset(${Math.max(0, ct - oy)}px ${Math.max(0, ox + W - cr)}px ${Math.max(0, oy + H - cb)}px ${Math.max(0, cl - ox)}px)` : '';
+    if (cv.style.clipPath !== ins) cv.style.clipPath = ins;
   }
-  ctx.translate(ox, oy);
+  const ctx = f.ctx;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.save();
   const sp = st.s * dt;
   const n = f.big ? Math.min(st.k, 40) : Math.min(Math.ceil(st.k / 2), 14);
   const sc = f.big ? 1 : 0.85;
@@ -458,8 +491,19 @@ function draw(el, dt) {
     if (p.life >= p.max || p.y < -20 || p.y > h + 20) f.P[i] = spawn(st, w, h, false, sc, bx, by, bw, bh);
   });
   // дым полупрозрачный и крупный — «окно» над ником в нём видно тёмным пятном, поэтому его не вырезаем
-  if (st.p !== 'smoke') erase.push([ox + pad[0] / 2 - 1, oy + pad[1] / 2 + f.box.h * 0.12, f.box.w + 2, f.box.h * 0.8]);
   ctx.restore();
+  // частицы над текстом ников (своего и соседних) стираем; у дыма своё «окно» не вырезаем — в нём видно тёмное пятно
+  let any = false;
+  for (const [ex, ey, ew, eh, owner] of er) {
+    if (!(ew > 2 && eh > 2) || (owner === el && st.p === 'smoke')) continue;
+    if (ex > ox + W || ex + ew < ox || ey > oy + H || ey + eh < oy) continue;
+    if (!any) { any = true; ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.shadowColor = '#000'; ctx.shadowBlur = 3; ctx.fillStyle = '#000'; }
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(ex - ox, ey - oy, ew, eh, eh / 2);
+    else ctx.rect(ex - ox, ey - oy, ew, eh);
+    ctx.fill();
+  }
+  if (any) ctx.restore();
   return true;
 }
 

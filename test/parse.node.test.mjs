@@ -69,6 +69,20 @@ eq(g('fields[desc][ru]'), ['старое\nописание'], 'form textarea');
 eq(g('active'), ['', 'on'], 'form checkbox + hidden twin');
 eq([g('auto_delivery').length, g('go').length], [0, 0], 'form skips unchecked/buttons');
 
+// форма лота с вариантами: поле невыбранного варианта лежит в скрытом блоке — браузер его не шлёт,
+// а если прислать пустым, FunPay отвечает «Заполните все поля» (демпер не мог поменять цену)
+const varHtml = `<form class="form-offer-editor"><input type="hidden" name="offer_id" value="7"><input type="hidden" name="node_id" value="3000">
+<div class="form-group lot-field"><select name="fields[type]"><option value="">Выберите</option><option value="go" selected>GO</option></select></div>
+<div class="form-group lot-field"><select name="fields[enter]"><option value="">Выберите</option><option value="no" selected>Без захода</option></select></div>
+<div class="form-group lot-field hidden"><select name="fields[region]"><option value="">Выберите</option><option value="eu">EU</option></select></div>
+<div class="form-group lot-field hidden"><input type="text" name="fields[mail]" value=""></div>
+<input type="text" name="fields[summary][ru]" value="⭐ПРОДЛЕНИЕ"><input type="text" name="price" value="100"></form>`;
+const fAll = P.parseOfferForm(varHtml), fLean = P.parseOfferForm(varHtml, { skipHidden: true });
+const has = (f, k) => f.some((x) => x[0] === k);
+eq([has(fAll, 'fields[region]'), has(fAll, 'fields[mail]')], [true, true], 'form keeps hidden variant fields by default');
+eq([has(fLean, 'fields[region]'), has(fLean, 'fields[mail]'), fLean.find((x) => x[0] === 'fields[type]')[1], fLean.find((x) => x[0] === 'fields[enter]')[1], fLean.find((x) => x[0] === 'fields[summary][ru]')[1]],
+  [false, false, 'go', 'no', '⭐ПРОДЛЕНИЕ'], 'form skipHidden drops unselected variant fields, keeps the rest');
+
 // мои лоты
 const lots = P.parseMyLots(`<div class="offer"><div class="offer-list-title"><h3><a href="https://funpay.com/lots/1004/">Telegram, Premium</a></h3></div>
 <a href="https://funpay.com/lots/offer?id=555" class="tc-item"><div class="tc-desc-text">Премиум 1 мес</div><div class="tc-amount">5</div><div class="tc-price" data-s="249"><div>249 <span class="unit">₽</span></div></div><i class="auto-dlv-icon"></i></a>

@@ -328,16 +328,49 @@ export function createAccount(transport, { accId = '' } = {}) {
       if (!x) throw new Error('Не нашёл курс вывода в USDT TRC20 на странице баланса');
       return x;
     },
-    async lotSetActive(lot, on) {
-      let f = await this.lotForm(lot);
-      f = f.filter(([k, v]) => !(k === 'active' && v !== ''));
-      if (!f.some(([k]) => k === 'active')) f.push(['active', '']);
-      if (on) {
-        f.push(['active', 'on']);
-        const am = f.find(([k]) => k === 'amount');
-        if (am && (!am[1] || am[1] === '0')) am[1] = '1';
+    /** Форма лота тремя способами — если FunPay ответит «Заполните все поля», пробуем следующий:
+        1) как раньше (из двух одинаковых полей — видимое); 2) без полей из скрытых блоков (невыбранные варианты лота);
+        3) ровно как браузер, все поля по порядку. Неудачное сохранение лот не меняет. */
+    async lotFormVariants(lot) {
+      const r = await get(`/lots/offerEdit?offer=${lot.id}`);
+      const add = (f) => {
+        if (f && !f.some(([k]) => k === 'node_id')) f.push(['node_id', lot.node]);
+        return f;
+      };
+      const base = add(P.parseOfferForm(r.text));
+      if (!base) throw new Error('Форма лота не открылась');
+      const out = [base];
+      const lean = add(P.parseOfferForm(r.text, { skipHidden: true }));
+      const ed = P.parseOfferEditor(r.text);
+      const raw = ed ? add(P.offerEditorPairs(ed.ctrls)) : null;
+      const seen = new Set([JSON.stringify(base)]);
+      for (const f of [lean, raw]) if (f && !seen.has(JSON.stringify(f))) { seen.add(JSON.stringify(f)); out.push(f); }
+      return out;
+    },
+    /** Сохранить лот, поменяв в форме что нужно (change(f) правит пары на месте). */
+    async lotSaveVariants(lot, change) {
+      let err;
+      for (const f of await this.lotFormVariants(lot)) {
+        change(f);
+        try {
+          return await this.lotSave(f);
+        } catch (e) {
+          err = e;
+          if (!/заполните/i.test(e.message)) throw e;
+        }
       }
-      return this.lotSave(f);
+      throw err;
+    },
+    async lotSetActive(lot, on) {
+      return this.lotSaveVariants(lot, (f) => {
+        for (let i = f.length - 1; i >= 0; i--) if (f[i][0] === 'active') f.splice(i, 1);
+        f.push(['active', '']);
+        if (on) {
+          f.push(['active', 'on']);
+          const am = f.find(([k]) => k === 'amount');
+          if (am && (!am[1] || am[1] === '0')) am[1] = '1';
+        }
+      });
     },
     /** Полная форма лота для редактора: { ctrls, node, offerId, unit } */
     async lotEditor(lot) {
@@ -376,12 +409,12 @@ export function createAccount(transport, { accId = '' } = {}) {
       return P.parseCatOffers(r.text);
     },
     async lotSetPrice(lot, price) {
-      const f = await this.lotForm(lot);
-      const p = f.find(([k]) => k === 'price');
-      if (!p) throw new Error('У лота нет поля цены');
-      p[1] = String(price);
       try {
-        return await this.lotSave(f);
+        return await this.lotSaveVariants(lot, (f) => {
+          const p = f.find(([k]) => k === 'price');
+          if (!p) throw new Error('У лота нет поля цены');
+          p[1] = String(price);
+        });
       } catch (e) {
         if (!/заполните/i.test(e.message)) throw e;
         // подскажем, какое поле пустое: обычно FunPay добавил в раздел новое обязательное поле

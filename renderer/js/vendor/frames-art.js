@@ -157,7 +157,11 @@
   const reduce = () => g.matchMedia && g.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const io = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver(es => es.forEach(e => { const o = e.target.__lmfx; if (o) o.vis = e.isIntersecting; }), { rootMargin: '100px' }) : null;
 
-  // рамка «поверх страницы»: холст лежит в body и каждый кадр встаёт на место аватарки
+  // рамка «поверх страницы». Два режима:
+  //  • anchor — аватарка в прокручиваемом списке: холст кладём в ближайший блок со своим position ВНУТРИ этого списка.
+  //    Тогда он прокручивается вместе с аватаркой сам (браузером), не отстаёт и не «летит» при быстром листании;
+  //    координаты меняются только при перестройке страницы, а не при прокрутке.
+  //  • body — всё остальное (большая аватарка в профиле): холст в body, страница двигает его сама.
   function place(o) {
     const h = o.host;
     if (!h.isConnected) {   // FunPay перерисовал список — через пару секунд убираем осиротевшую рамку
@@ -166,21 +170,76 @@
       return false;
     }
     o.gone = 0;
+    if (!o.cv.isConnected || (o.anchor && !o.anchor.isConnected)) mount(o);   // FunPay пересобрал блок — вешаем заново
     const r = h.getBoundingClientRect();
     if (!r.width || !r.height) { o.cv.style.display = 'none'; return false; }
-    const x = r.left + r.width / 2 + scrollX, y = r.top + r.height / 2 + scrollY, ov = o.ov;
-    const key = x + ',' + y;
+    const ov = o.ov;
+    let x, y;
+    if (o.anchor) {
+      const a = o.anchor, ar = a.getBoundingClientRect();
+      x = r.left - ar.left - a.clientLeft + a.scrollLeft + r.width / 2;
+      y = r.top - ar.top - a.clientTop + a.scrollTop + r.height / 2;
+    } else { x = r.left + r.width / 2 + scrollX; y = r.top + r.height / 2 + scrollY; }
+    const key = Math.round(x * 2) / 2 + ',' + Math.round(y * 2) / 2;
     if (o.pos !== key) {
       o.pos = key;
       o.cv.style.display = '';
       o.cv.style.left = (x - ov / 2) + 'px'; o.cv.style.top = (y - ov / 2) + 'px';
-      // если аватарка внутри прокручиваемого списка — не вылезаем за его края
-      let cl = null;
-      o.scrollers.forEach(sc => { const b = sc.getBoundingClientRect(); cl = cl ? { l: Math.max(cl.l, b.left), t: Math.max(cl.t, b.top), r: Math.min(cl.r, b.right), b: Math.min(cl.b, b.bottom) } : { l: b.left, t: b.top, r: b.right, b: b.bottom }; });
-      if (cl) { const L = r.left + r.width / 2 - ov / 2, T = r.top + r.height / 2 - ov / 2; o.cv.style.clipPath = `inset(${Math.max(0, cl.t - T)}px ${Math.max(0, L + ov - cl.r)}px ${Math.max(0, T + ov - cl.b)}px ${Math.max(0, cl.l - L)}px)`; }
-      holes(o, r);
+      // в body, а аватарка в прокручиваемом списке — не вылезаем за его края
+      const real = !o.anchor && o.scrollers.filter(sc => scrolls(sc, getComputedStyle(sc)));
+      o.cv.style.clipPath = '';
+      if (real && real.length) {
+        let cl = null;
+        real.forEach(sc => { const b = sc.getBoundingClientRect(); cl = cl ? { l: Math.max(cl.l, b.left), t: Math.max(cl.t, b.top), r: Math.min(cl.r, b.right), b: Math.min(cl.b, b.bottom) } : { l: b.left, t: b.top, r: b.right, b: b.bottom }; });
+        const L = r.left + r.width / 2 - ov / 2, T = r.top + r.height / 2 - ov / 2;
+        o.cv.style.clipPath = `inset(${Math.max(0, cl.t - T)}px ${Math.max(0, L + ov - cl.r)}px ${Math.max(0, T + ov - cl.b)}px ${Math.max(0, cl.l - L)}px)`;
+      }
+      // «окошки» под значки считаются от аватарки и от прокрутки не зависят — раньше их пересчёт на каждом кадре листания
+      // (обход всех элементов вокруг) тормозил страницу, и рамка отставала ещё сильнее
+      if (!o.holed) { o.holed = 1; holes(o, r); }
     } else if (++o.hk > 24) { o.hk = 0; holes(o, r); }   // раз в 2 секунды — вдруг значок появился/пропал
     return true;
+  }
+
+  /* Куда положить холст: ближайший блок с position (строка списка, липкая карточка, шапка), который ничего не обрезает,
+     а если аватарка в прокручиваемом списке — не выше этого списка. Тогда браузер двигает рамку вместе с аватаркой сам.
+     null — подходящего блока нет: кладём в body (страницу браузер прокручивает вместе с ним). */
+  const clipsEdge = cs => cs.overflowX !== 'visible' || cs.overflowY !== 'visible' || /paint|strict|content/.test(cs.contain || '') || (cs.clipPath && cs.clipPath !== 'none');
+  const isBlock = cs => cs.position !== 'static' || (cs.transform && cs.transform !== 'none') || (cs.filter && cs.filter !== 'none') || /transform|filter/.test(cs.willChange || '');
+  const BADTAG = /^(TABLE|TBODY|THEAD|TFOOT|TR|UL|OL|DL|SELECT|BUTTON|IMG|CANVAS|svg)$/i;
+  function anchorOf(host) {
+    let pick = null;
+    for (let n = host.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      const cs = getComputedStyle(n);
+      if (/auto|scroll/.test(cs.overflowX + cs.overflowY)) {
+        if (pick) return pick;
+        if (isBlock(cs)) return n;
+        return safeWrap(host, n);
+      }
+      if (clipsEdge(cs)) { pick = null; continue; }   // этот блок обрезал бы рамку — ищем выше него
+      if (!pick && isBlock(cs) && !BADTAG.test(n.tagName)) pick = n;
+    }
+    return pick;
+  }
+  // в строке списка нет блока с position — делаем опорой обёртку аватарки, если это ничего не сдвинет:
+  // она обычная (static), не обрезает края и в ней нет других элементов с position:absolute (точка онлайн и т.п.)
+  function safeWrap(host, sc) {
+    const w = host.parentElement;
+    if (!w || w === sc || BADTAG.test(w.tagName)) return null;
+    const cs = getComputedStyle(w);
+    if (cs.position !== 'static' || clipsEdge(cs) || cs.display === 'contents' || cs.display === 'inline') return null;
+    const all = w.getElementsByTagName('*');
+    if (all.length > 200) return null;
+    for (let i = 0; i < all.length; i++) if (all[i].tagName !== 'CANVAS' && /absolute|fixed/.test(getComputedStyle(all[i]).position)) return null;
+    w.style.position = 'relative'; w.dataset.lmfxAnchor = '1';
+    return w;
+  }
+  function mount(o) {
+    o.anchor = anchorOf(o.host);
+    o.cv.style.clipPath = '';
+    o.cv.style.zIndex = o.z || (o.anchor ? topZ(o.host, o.anchor) : topZ(o.host));
+    (o.anchor || document.body).appendChild(o.cv);
+    o.pos = '';
   }
 
   /* «Окошки» в рамке над мелкими значками FunPay на аватарке (точка онлайн, кнопка-карандаш) — чтобы рамка их не закрывала */
@@ -248,19 +307,21 @@
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && live.size && !timer) tick(); });
   // рамки поверх страницы двигаем сразу при прокрутке (иначе при листании чата они отстают и «улетают»)
+  // (рамки в режиме anchor прокручиваются сами — их не трогаем; остальные двигаем прямо в событии, без лишнего кадра задержки)
   let moveRaf = 0;
   const moveAll = () => { moveRaf = 0; live.forEach(o => { if (o.host) place(o); }); };
+  const moveBody = () => live.forEach(o => { if (o.host && !o.anchor && o.scrollers.length) place(o); });
   if (g.addEventListener) {
-    g.addEventListener('scroll', () => { if (!moveRaf && live.size) moveRaf = requestAnimationFrame(moveAll); }, { capture: true, passive: true });
+    g.addEventListener('scroll', () => { if (live.size) moveBody(); }, { capture: true, passive: true });
     g.addEventListener('resize', () => { if (!moveRaf && live.size) moveRaf = requestAnimationFrame(moveAll); }, { passive: true });
   }
 
   /** Сколько свободного места вокруг аватарки (в её радиусах), пока родители не обрежут рамку (overflow: hidden и т.п.).
       Стороны, где обрезана уже сама аватарка, не считаем — там рамка обрезается вместе с ней. */
   // z-index для рамки поверх страницы: выше блока, в котором живёт аватарка (иначе рамка уходит за контент и видна «сквозь» него)
-  function topZ(host) {
+  function topZ(host, stop) {
     let z = 0;
-    for (let n = host; n && n !== document.body && n !== document.documentElement; n = n.parentElement) { const v = parseInt(getComputedStyle(n).zIndex, 10); if (!isNaN(v)) z = v; }
+    for (let n = host; n && n !== stop && n !== document.body && n !== document.documentElement; n = n.parentElement) { const v = parseInt(getComputedStyle(n).zIndex, 10); if (!isNaN(v)) z = v; }
     return Math.max(5, z + 1);
   }
   const scrolls = (n, cs) => /auto|scroll/.test(cs.overflowX + cs.overflowY) && (n.scrollHeight > n.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1);
@@ -300,17 +361,18 @@
     cv.className = 'lm-frx';
     cv.width = cv.height = Math.round(Math.min(want, cell));
     cv.style.cssText = portal
-      ? `position:absolute;left:0;top:0;width:${ov}px;height:${ov}px;pointer-events:none;z-index:${opt.z || topZ(host)};max-width:none;max-height:none;margin:0`
+      ? `position:absolute;left:0;top:0;width:${ov}px;height:${ov}px;pointer-events:none;max-width:none;max-height:none;margin:0;transform:none`
       : `position:absolute;left:50%;top:50%;width:${ov}px;height:${ov}px;margin:${-ov / 2}px 0 0 ${-ov / 2}px;pointer-events:none;z-index:2;max-width:none;max-height:none`;
     const o = { cv, ctx: cv.getContext('2d'), sp: sprite(id, C, !!opt.light, compact, cell, fit), vis: !io, last: -1 };
     cv.__lmfx = o;
     if (portal) {
-      o.host = host; o.ov = ov; o.scrollers = []; o.hk = 0;
+      o.host = host; o.ov = ov; o.scrollers = []; o.hk = 0; o.z = opt.z || 0;
       for (let n = host.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
         const cs = getComputedStyle(n);
-        if (scrolls(n, cs)) o.scrollers.push(n);
+        // список, который прокручивается сейчас или может начать (overflow auto/scroll) — подгрузка сообщений его удлинит
+        if (/auto|scroll/.test(cs.overflowX + cs.overflowY)) o.scrollers.push(n);
       }
-      document.body.appendChild(cv); place(o);
+      mount(o); place(o);
       if (typeof ResizeObserver !== 'undefined') { o.ro = new ResizeObserver(() => { o.pos = ''; place(o); }); o.ro.observe(host); }
     } else host.appendChild(cv);
     live.add(o);

@@ -25,6 +25,9 @@ globalThis.window = {}; window.api = { fp: {
       if (!f.some(([k]) => k === 'node_ids[]')) return { status: 200, text: JSON.stringify({ modal: '<input type="checkbox" value="1004" checked><input type="checkbox" value="1006" checked>' }) };
       return { status: 200, text: JSON.stringify({ error: 1, msg: 'Подождите 2 часа.' }) };
     }
+    // лот с вариантами: FunPay не принимает форму, где прислано поле невыбранного варианта
+    if (o.url === '/lots/offerEdit?offer=777') return { status: 200, text: '<form class="form-offer-editor"><input type="hidden" name="offer_id" value="777"><div class="form-group"><select name="fields[type]"><option value="">-</option><option value="go" selected>GO</option></select></div><div class="form-group hidden"><select name="fields[region]"><option value="">-</option><option value="eu">EU</option></select></div><input name="price" value="10"><input type="hidden" name="active" value=""><input type="checkbox" name="active" checked></form>' };
+    if (o.url === '/lots/offerSave' && o.form.some(([k]) => k === 'fields[region]')) return { status: 200, text: JSON.stringify({ error: 1, msg: 'Заполните все поля' }) };
     if (o.url.startsWith('/lots/offerEdit')) return { status: 200, text: '<form class="form-offer-editor"><input type="hidden" name="csrf_token" value="x"><input type="hidden" name="offer_id" value="555"><input name="price" value="10"><input name="amount" value="0"><input type="hidden" name="active" value=""><input type="checkbox" name="active" checked></form>' };
     if (o.url === '/lots/offerSave') return { status: 200, text: JSON.stringify({ done: true }) };
     if (o.url === '/orders/refund') return { status: 200, text: JSON.stringify({ error: 1, msg: 'Нельзя' }) };
@@ -59,6 +62,14 @@ eq([save.filter(([k]) => k === 'active').map((x) => x[1]), save.find(([k]) => k 
 await c.lotSetPrice({ id: '555', node: '1004' }, 99);
 save = calls.filter((x) => x[1]?.url === '/lots/offerSave').pop()[1].form;
 eq(save.find(([k]) => k === 'price')[1], '99', 'lot price');
+{
+  const n0 = calls.filter((x) => x[1]?.url === '/lots/offerSave').length;
+  await c.lotSetPrice({ id: '777', node: '3000' }, 55);
+  const tries = calls.filter((x) => x[1]?.url === '/lots/offerSave').slice(n0);
+  const ok = tries[tries.length - 1][1].form;
+  eq([tries.length, ok.some(([k]) => k === 'fields[region]'), ok.find(([k]) => k === 'price')[1], ok.find(([k]) => k === 'fields[type]')[1]], [2, false, '55', 'go'],
+    'price: «Заполните все поля» → вторая попытка без скрытых полей варианта');
+}
 let e = null; try { await c.refund('X'); } catch (x) { e = x.message; }
 eq(e, 'Нельзя', 'refund error surfaces');
 const t = await c.trades('sales', 'paid', '');

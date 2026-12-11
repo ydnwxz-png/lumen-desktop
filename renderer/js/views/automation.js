@@ -236,11 +236,11 @@ function renderPlugins() {
     const L = p.lic;                     // платный плагин: { key, ok, msg, latest }
     const locked = !!(L && !L.ok);
     const upd = L && L.ok && L.latest && newer(L.latest, p.version);
-    const licRow = !L ? '' : `<div class="plug-lic ${L.ok ? 'ok' : 'no'}">${icon('lock', 13)}<span class="grow ell">${L.ok ? 'Ключ ' + esc(L.key.slice(0, 9)) + '…' : esc(L.msg || 'Нужен ключ')}</span></div>`;
+    const licRow = !L ? '' : `<div class="plug-lic ${L.ok ? 'ok' : 'no'}">${icon(L.ok ? 'key' : 'lock', 13)}<span class="grow ell">${L.ok ? 'Ключ ' + esc(L.key.slice(0, 9)) + '…' : esc(L.msg || 'Нужен ключ')}</span></div>`;
     const card = el(`<div class="plug ${p.on ? 'on' : ''} ${p.error ? 'bad' : ''}">
-      <div class="row"><span class="feat-ic">${icon(p.error ? 'alert' : L ? 'lock' : 'layers', 17)}</span><div class="grow" style="min-width:0"><b class="ell" style="display:block">${esc(p.name)}</b><span class="dim" style="font-size:11.5px">${esc(p.version)}${p.author ? ' · ' + esc(p.author) : ''}${L ? ' · платный' : ''}</span></div></div>
+      <div class="row"><span class="feat-ic">${icon(p.error ? 'alert' : locked ? 'lock' : 'layers', 17)}</span><div class="grow" style="min-width:0"><b class="ell" style="display:block">${esc(p.name)}</b><span class="dim" style="font-size:11.5px">${esc(p.version)}${p.author ? ' · ' + esc(p.author) : ''}${L ? ' · платный' : ''}</span></div></div>
       <p>${esc(p.error ? 'Ошибка: ' + p.error : p.description || 'Без описания')}</p>${licRow}
-      <div class="row">${p.settings.length ? `<button class="btn sm" data-set>${icon('settings', 14)}Настройки</button>` : ''}${L ? `<button class="btn sm ${locked ? 'pri' : ''}" data-key>${icon('lock', 14)}${locked ? 'Ввести ключ' : 'Ключ'}</button>` : ''}${upd ? `<button class="btn sm pri" data-upd>${icon('refresh', 14)}v${esc(L.latest)}</button>` : ''}<button class="ibtn" data-del data-tip="Удалить">${icon('trash', 15)}</button><span class="grow"></span></div></div>`);
+      <div class="row">${p.settings.length ? `<button class="btn sm" data-set>${icon('settings', 14)}Настройки</button>` : ''}${L ? `<button class="btn sm ${locked ? 'pri' : ''}" data-key>${icon(locked ? 'lock' : 'key', 14)}${locked ? 'Ввести ключ' : 'Ключ'}</button>` : ''}${upd ? `<button class="btn sm pri" data-upd>${icon('refresh', 14)}v${esc(L.latest)}</button>` : ''}<button class="ibtn" data-del data-tip="Удалить">${icon('trash', 15)}</button><span class="grow"></span></div></div>`);
     card.querySelector('[data-key]') && (card.querySelector('[data-key]').onclick = () => keyModal(p));
     card.querySelector('[data-upd]') && (card.querySelector('[data-upd]').onclick = (e) =>
       busy(e.currentTarget, AUTO().plugin('update', p.id)).then((d) => (setData(d), ok('Плагин обновлён', `${p.name} v${L.latest}`)), (x) => err('Не обновился', x)));

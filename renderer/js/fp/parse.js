@@ -410,7 +410,10 @@ export function parseMyLots(html) {
 }
 
 /** Поля формы лота так, как их отправил бы браузер. */
-export function parseOfferForm(html) {
+/** Форма лота → пары для /lots/offerSave.
+    opts.skipHidden — без полей из скрытых блоков (варианты лота, которые сейчас не выбраны): так отправляет форму
+    браузер на FunPay (скрипт страницы выключает их), а иначе FunPay может ответить «Заполните все поля». */
+export function parseOfferForm(html, opts = {}) {
   const d = doc(html);
   const form = d.querySelector('form.form-offer-editor') || [...d.querySelectorAll('form')].find((f) => f.querySelector('[name=node_id]'));
   if (!form) return null;
@@ -437,7 +440,9 @@ export function parseOfferForm(html) {
         plain = ty !== 'hidden';
       }
     }
-    rows.push({ name, v, plain, hid: plain && isHiddenEl(e, form) });
+    const hid = plain && isHiddenEl(e, form);
+    if (opts.skipHidden && hid && (tag === 'select' || v === '')) continue;
+    rows.push({ name, v, plain, hid });
   }
   // Одно и то же поле бывает в форме дважды: видимое и в скрытом блоке (для другого варианта лота).
   // Сервер берёт последнее — если это пустая скрытая копия, FunPay отвечает «Заполните все поля».

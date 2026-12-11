@@ -34,7 +34,7 @@ export function mountLchat(c) {
     .lc-day{text-align:center;margin:12px 0 6px}
     .lc-day span{font-size:11px;color:var(--text-3);border:1px solid var(--line);border-radius:99px;padding:2px 10px}
     .lc-msg{padding:7px 12px;border-radius:12px;cursor:pointer;display:grid;grid-template-columns:36px minmax(0,1fr);gap:10px;align-items:start}
-    .lc-av{width:36px;height:36px;border-radius:50%;overflow:hidden;background:var(--surface-2);display:grid;place-items:center;font-weight:800;font-size:14px;color:#0b0b0d;cursor:pointer;margin-top:1px;flex:none}
+    .lc-av{position:relative;width:36px;height:36px;border-radius:50%;overflow:hidden;background:var(--surface-2);display:grid;place-items:center;font-weight:800;font-size:14px;color:#0b0b0d;cursor:pointer;margin-top:1px;flex:none}
     .lc-av img{width:100%;height:100%;object-fit:cover;display:block}
     .lc-msg:hover{background:var(--surface-2)}
     .lc-msg.me{background:rgba(var(--a-rgb),.06)}
