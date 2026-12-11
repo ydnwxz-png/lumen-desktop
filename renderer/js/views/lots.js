@@ -95,12 +95,15 @@ function renderAuto() {
 }
 
 function renderRaiseStates() {
+  if (document.hidden) return;
   for (const e of root.querySelectorAll('[data-raise-st]')) {
     const s = stateOfNode(e.dataset.raiseSt);
     if (!s) continue;
     const left = s.nextAt - Date.now();
-    e.className = 'raise-st ' + (s.ok ? 'ok' : '');
-    e.innerHTML = s.ok ? `${icon('check', 14)}Подняты · снова через ${fmtLeft(left)}` : s.skip ? `${icon('info', 14)}${esc(s.msg)}` : left > 0 && /подожд|wait/i.test(s.msg || '') ? `${icon('clock', 14)}FunPay просит подождать · можно через ${fmtLeft(left)}` : `${icon('alert', 14)}${esc(s.msg || '')}`;
+    const cls = 'raise-st ' + (s.ok ? 'ok' : '');
+    const h = s.ok ? `${icon('check', 14)}Подняты · снова через ${fmtLeft(left)}` : s.skip ? `${icon('info', 14)}${esc(s.msg)}` : left > 0 && /подожд|wait/i.test(s.msg || '') ? `${icon('clock', 14)}FunPay просит подождать · можно через ${fmtLeft(left)}` : `${icon('alert', 14)}${esc(s.msg || '')}`;
+    if (e.className !== cls) e.className = cls;
+    if (e._h !== h) e.innerHTML = e._h = h;
   }
 }
 

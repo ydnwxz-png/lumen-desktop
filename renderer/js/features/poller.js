@@ -39,7 +39,8 @@ setInterval(() => {
 }, 15000);
 
 // Баланс: обновляем только цифру, без перезахода. После заказа/подтверждения/возврата — сразу,
-// иначе раз в минуту, пока окно перед глазами (в фоне — раз в 3 минуты).
+// иначе раз в 30 с, пока окно перед глазами (в фоне — раз в 3 минуты), и сразу, когда вернулся в окно
+// или открыл «Главную» / «Финансы».
 let balAt = 0;
 let balBusy = false;
 let balTimer = null;
@@ -65,8 +66,13 @@ export function balanceSoon(ms = 2500) {
 }
 setInterval(() => {
   if (!S.me || S.demo) return;
-  if (Date.now() - balAt > (reallyFocused() ? 60e3 : 180e3)) refreshBalance();
-}, 15000);
+  if (Date.now() - balAt > (reallyFocused() ? 30e3 : 180e3)) refreshBalance();
+}, 10000);
+/** Посмотреть баланс, если давно не смотрели (вернулся в окно, открыл раздел с балансом). */
+export function balanceIfStale(ms = 15e3) {
+  if (S.me && !S.demo && Date.now() - balAt > ms) refreshBalance();
+}
+if (typeof window !== 'undefined' && window.api) window.api.app.on('app:focus', (f) => f && balanceIfStale());
 
 export const setOpenProvider = (fn) => (provider = fn);
 

@@ -12,7 +12,7 @@ import { closeWebPane } from './ui/webpane.js';
 import { initFx } from './features/fx.js';
 import { createClient } from './fp/client.js';
 import { createDemo } from './fp/demo.js';
-import { start as startPoll, stop as stopPoll, pollNow, CS } from './features/poller.js';
+import { start as startPoll, stop as stopPoll, pollNow, CS, balanceIfStale } from './features/poller.js';
 import { resetRaise } from './features/raise.js';
 import { loadLater, dndTick, dndOn, dndOff } from './features/later.js';
 import { myNick, nickHtml } from './features/nicks.js';
@@ -144,6 +144,7 @@ export function go(view, sub) {
   if (!S.me && view !== 'error') return;
   closeWebPane();
   S.view = view;
+  if (view === 'home' || view === 'finance') balanceIfStale();
   const sec = view.startsWith('plug:') ? 'plug' : view; // страницы плагинов живут в одной секции
   $$('.view').forEach((v) => v.classList.toggle('on', v.id === 'v-' + sec));
   $$('.rail-btn[data-nav]').forEach((b) => b.classList.toggle('on', b.dataset.nav === view));

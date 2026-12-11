@@ -3,7 +3,7 @@
 import { $, $$, el, esc, avatar, richText, debounce, flip, hhmm, dayLabel, dayKey, stripZW, findOrderIds, copyText, fpTime } from '../core/util.js';
 import { icon } from '../core/icons.js';
 import { S, bus, meta, setMeta, saveTemplates } from '../core/state.js';
-import { CS, setOpenProvider, pollNow } from '../features/poller.js';
+import { CS, setOpenProvider, pollNow, reallyFocused } from '../features/poller.js';
 import { fill } from '../features/templates.js';
 import { peerNick, NICK_STYLES, TAG_COLORS } from '../features/nicks.js';
 import { menu, menuAt, err, ok, lightbox, toast, promptBox, modal } from '../ui/kit.js';
@@ -279,7 +279,7 @@ let sideEl;
 /** Панель покупателя справа — перерисовываем, только когда сменился чат, лот или заказ. */
 function renderSide() {
   if (!sideEl) return;
-  const k = V.page ? `${V.open}|${V.page.lotName || ''}|${lastOrderId()}` : '';
+  const k = V.page ? `${V.open}|${V.page.lotName || ''}|${lastOrderId()}|${V.page.peerStatus || ''}` : '';
   if (sideEl.dataset.k === k && sideEl.childElementCount) return;
   sideEl.dataset.k = k;
   renderBuyer(sideEl, V.page, lastOrderId());
@@ -304,6 +304,7 @@ export async function openChat(node) {
     const page = await S.backend.openChat(node);
     if (my !== V.gen) return;
     V.page = page;
+    peerAt = Date.now();
     if (page.nodeId && page.nodeId !== node) V.open = page.nodeId;
     const c = CS.chats.find((x) => x.id === V.open);
     if (c && !page.peerAvatar && c.avatar) page.peerAvatar = c.avatar;
@@ -441,6 +442,36 @@ function renderHead() {
   };
   renderLot();
   renderSide();
+}
+
+/* «Онлайн» собеседника. Раньше статус брался один раз при открытии чата: сидишь в чате — видишь «Онлайн»,
+   а человек давно ушёл. Теперь, пока чат открыт и Lumen перед глазами, перечитываем шапку чата раз в 40 с
+   (и сразу, когда вернулся в окно). Пишет сообщение — значит, точно в сети. */
+let peerAt = 0, peerBusy = false;
+async function refreshPeer(force) {
+  if (peerBusy || !V.page || !V.open || !S.backend?.peerInfo || S.view !== 'chats') return;
+  if (!force && (!reallyFocused() || Date.now() - peerAt < 40e3)) return;
+  const node = V.open, my = V.gen;
+  peerBusy = true;
+  peerAt = Date.now();
+  try {
+    const x = await S.backend.peerInfo(node);
+    if (my !== V.gen || V.open !== node || !V.page || !x) return;
+    if (!x.peerStatus) return;   // FunPay вернул страницу без шапки (капча, ошибка) — оставляем как было
+    const ch = x.peerStatus !== V.page.peerStatus || (x.lotName || '') !== (V.page.lotName || '');
+    Object.assign(V.page, { peerStatus: x.peerStatus, lotName: x.lotName || '', lotUrl: x.lotUrl || '' });
+    if (ch) renderHead();
+  } catch {
+  } finally {
+    peerBusy = false;
+  }
+}
+setInterval(() => refreshPeer(false), 10e3);
+if (window.api) window.api.app.on('app:focus', (f) => f && Date.now() - peerAt > 10e3 && refreshPeer(true));
+function peerWrote() {
+  if (!V.page || /онлайн|online/i.test(V.page.peerStatus || '')) return;
+  V.page.peerStatus = 'Онлайн';
+  renderHead();
 }
 
 /** Полоска под шапкой: какой лот смотрит покупатель — полное название. */
@@ -603,6 +634,7 @@ function onMessages(list) {
   const outOfOrder = toAppend.length && (V.pending.length || confirmed.some((id) => toAppend.some((t) => t.id < id)));
   if (outOfOrder) rebuild();
   else appendDom(toAppend, true);
+  if (toAppend.some((m) => !isMine(m) && !isSys(m))) peerWrote();
   if (toAppend.some(isSys) || toAppend.some((m) => findOrderIds(m.text).length)) renderHead();
   if (bottom || toAppend.some(isMine)) scrollBottom(true);
   else if (toAppend.length) {

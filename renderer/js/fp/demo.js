@@ -154,6 +154,10 @@ export function createDemo() {
       if (!c) throw new Error('Чат не найден');
       return { nodeName: `users-${ME.userId}-${c.uid}`, nodeId: c.id, peerId: c.uid, peerName: c.name, peerStatus: c.online ? 'Онлайн' : 'Был 2 часа назад', peerAvatar: '', lotName: `${c.cat}, ${c.lot[0]}`, lotUrl: '#', messages: c.messages.map((m) => ({ ...m })) };
     },
+    async peerInfo(node) {
+      const c = chats.find((x) => x.id === node);
+      return { peerStatus: c?.online ? 'Онлайн' : 'Был 2 часа назад', lotName: '', lotUrl: '' };
+    },
     async history() {
       await wait();
       return { messages: [], more: false };

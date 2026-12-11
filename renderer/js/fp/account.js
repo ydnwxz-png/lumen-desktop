@@ -94,6 +94,13 @@ export function createAccount(transport, { accId = '' } = {}) {
       ctxs.set(page.nodeId || node, c);
       return page;
     },
+    /** Только шапка чата: онлайн собеседника и лот, который он смотрит. Ленту сообщений не трогает. */
+    async peerInfo(node) {
+      const r = await get(`/chat/?node=${encodeURIComponent(node)}`);
+      if (r.status >= 400) throw new Error(`HTTP ${r.status}`);
+      const p = P.parseChatPage(r.text, P.newCtx());
+      return { peerStatus: p.peerStatus, lotName: p.lotName, lotUrl: p.lotUrl };
+    },
     async history(node, before) {
       const r = await get(`/chat/history?node=${encodeURIComponent(node)}&last_message=${before || '99999999999999'}`, true);
       let v;
