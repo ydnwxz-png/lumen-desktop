@@ -746,7 +746,21 @@ async function openBrowser(id, url) {
 
 // ---------------------------------------------------------------- жизненный цикл
 
+// macOS: Cmd+V / Cmd+C не срабатывают на русской раскладке (Electron видит «м» вместо «v»),
+// а привычный с Windows Ctrl+V на Маке вообще не вставляет. Ловим по физической клавише и делаем то же, что меню «Правка».
+const EDIT_KEYS = { KeyV: 'paste', KeyC: 'copy', KeyX: 'cut', KeyA: 'selectAll', KeyZ: 'undo' };
+function editKeys(wc, e, i) {
+  if (i.type !== 'keyDown' || i.alt || !(i.meta || i.control) || (i.meta && i.control)) return;
+  let act = EDIT_KEYS[i.code];
+  if (!act) return;
+  if (i.meta && /^[a-z]$/i.test(i.key)) return;   // обычный Cmd+V на английской раскладке — сработает меню
+  if (act === 'undo' && i.shift) act = 'redo';
+  e.preventDefault();
+  wc[act]();
+}
+
 app.on('web-contents-created', (_e, wc) => {
+  if (isMac) wc.on('before-input-event', (e, i) => editKeys(wc, e, i));
   if (wc.getType() !== 'webview') return;
   // правый клик в панели FunPay: копировать, ссылки, адрес, назад
   wc.on('context-menu', (_e, p) => pageMenu(wc, p, wc.hostWebContents ? BrowserWindow.fromWebContents(wc.hostWebContents) : win));
