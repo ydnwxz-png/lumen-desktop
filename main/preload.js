@@ -30,7 +30,8 @@ contextBridge.exposeInMainWorld('api', {
   app: {
     info: () => call('app:info'),
     whatsNew: () => call('app:whatsNew'),
-    news: () => call('app:news'),
+    news: (force) => call('app:news', !!force),
+    season: () => call('app:season'),
     zoom: (f) => call('app:zoom', f),
     clubHi: (id, on) => call('club:hi', id, on),
     club: () => call('club:list'),

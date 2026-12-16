@@ -1,6 +1,7 @@
 // © 2026 Lumen. Все права защищены. Копирование, изменение и распространение этого кода запрещены без разрешения автора (см. LICENSE).
 // Ключи платных плагинов (LMN-XXXX-XXXX-XXXX). Купить — в Telegram-боте Lumen («🧩 Плагины»).
-// 1 ключ = 1 аккаунт FunPay + 1 компьютер. Сервер: /api/license/activate, /api/license/check, /api/plugin/latest, /api/plugin/paid.
+// 1 ключ = 1 компьютер и до 3 аккаунтов FunPay на нём (MAX_FP). На сервере ключ привязан к первому аккаунту
+// и этому ПК — серверу всегда шлём именно его, а остальные аккаунты (до MAX_FP) разрешаем здесь. Сервер: /api/license/activate, /api/license/check, /api/plugin/latest, /api/plugin/paid.
 // Без интернета плагин работает ещё GRACE часов после последней удачной проверки.
 const crypto = require('crypto');
 const fs = require('fs');
@@ -13,6 +14,7 @@ const GRACE = 72 * 3600e3;          // сколько работает без с
 const RECHECK = 6 * 3600e3;         // как часто перепроверять ключи
 const PAID_TTL = 6 * 3600e3;        // как часто обновлять список платных плагинов
 const KEY_RE = /^LMN-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
+const MAX_FP = 3;                   // на скольких аккаунтах FunPay одного ПК работает один ключ
 // платные плагины, если сервер ещё ни разу не ответил (первый запуск без интернета)
 const PAID_DEFAULT = ['eneba-tracker'];
 
@@ -106,11 +108,24 @@ async function refreshPaid(force) {
 }
 const isPaid = (id) => paidSet.has(String(id || ''));
 
+// аккаунты FunPay, на которых работает ключ: первый (к нему привязан ключ на сервере) + добавленные здесь
+const fpsOf = (l) => [...new Set([l?.fp, ...((l && l.fps) || [])].filter(Boolean).map(String))];
+/** Добавить аккаунт к ключу, если есть место. → true, если аккаунт теперь в списке */
+function addFp(id, fp) {
+  const l = get(id);
+  if (!l?.key || !l.ok || !fp) return false;
+  const list = fpsOf(l);
+  if (list.includes(String(fp))) return true;
+  if (list.length >= MAX_FP) return false;
+  put(id, { fps: [...list.slice(1), String(fp)] });
+  return true;
+}
+
 /** Можно ли сейчас запускать плагин на этом аккаунте FunPay. Синхронно — из сохранённой проверки. */
 function allowed(id, fp) {
   if (!isPaid(id)) return true;
   const l = get(id);
-  return !!(l && l.ok && l.key && String(l.fp) === String(fp || '') && Date.now() - (l.at || 0) < GRACE);
+  return !!(l && l.ok && l.key && fpsOf(l).includes(String(fp || '')) && Date.now() - (l.at || 0) < GRACE);
 }
 
 /** Для окна: состояние ключа плагина. */
@@ -120,10 +135,10 @@ function state(id, fp) {
   const ok = allowed(id, fp);
   let msg = '';
   if (!l.key) msg = MSG.not_activated;
-  else if (!ok && l.ok && String(l.fp) !== String(fp || '')) msg = `Ключ привязан к другому аккаунту FunPay (ID ${l.fp}). Переключись на него или отвяжи ключ в боте.`;
+  else if (!ok && l.ok && !fpsOf(l).includes(String(fp || ''))) msg = `Ключ уже работает на ${MAX_FP} аккаунтах FunPay (ID ${fpsOf(l).join(', ')}). Переключись на один из них или отвяжи ключ в боте и введи заново.`;
   else if (!ok && l.ok) msg = MSG.offline;
   else if (!ok) msg = l.msg || MSG[l.code] || '';
-  return { paid: true, key: l.key || '', ok, msg, latest: l.latest || '', fp: l.fp || null };
+  return { paid: true, key: l.key || '', ok, msg, latest: l.latest || '', fp: l.fp || null, fps: fpsOf(l), maxFp: MAX_FP };
 }
 
 /** Ввести ключ: привязать к аккаунту FunPay fp и этому ПК. id = null — плагин узнаём по ключу. → state + id */
@@ -131,6 +146,15 @@ async function activate(id, key, fp) {
   key = normKey(key);
   if (!KEY_RE.test(key)) throw new Error('Ключ выглядит так: LMN-XXXX-XXXX-XXXX');
   if (!fp) throw new Error(MSG.bad);
+  // этот ключ уже работает на этом ПК (на другом аккаунте) — просто добавляем аккаунт, сервер не трогаем
+  const same = Object.entries(all()).find(([pid, l]) => l.key === key && l.ok && (!id || pid === id));
+  if (same) {
+    const [pid] = same;
+    await check(pid, fp);
+    if (!get(pid)?.ok) throw new Error(get(pid)?.msg || MSG[get(pid)?.code] || 'Ключ не подошёл');
+    if (!addFp(pid, fp)) throw new Error(`Ключ уже работает на ${MAX_FP} аккаунтах FunPay (ID ${fpsOf(get(pid)).join(', ')}). Больше нельзя — отвяжи ключ в боте и введи заново.`);
+    return Object.assign(state(pid, fp), { id: pid, name: pid });
+  }
   let j;
   try {
     j = await req('/api/license/activate', { key, fp: String(fp), device: deviceId() });
@@ -150,7 +174,7 @@ async function activate(id, key, fp) {
   } else if (j.plugin && j.plugin !== id) {
     throw new Error(`Это ключ от плагина «${j.name || j.plugin}», а не от этого.`);
   }
-  put(id, { key, fp: String(fp), ok: true, at: Date.now(), code: '', msg: '', latest: j.latest || '' });
+  put(id, { key, fp: String(fp), fps: [], ok: true, at: Date.now(), code: '', msg: '', latest: j.latest || '' });
   return Object.assign(state(id, fp), { id, name: j.name || id });
 }
 
@@ -158,16 +182,17 @@ async function activate(id, key, fp) {
 async function check(id, fp) {
   const l = get(id);
   if (!l?.key || !fp) return state(id, fp);
+  const bound = String(l.fp || fp);   // серверу — аккаунт, к которому ключ привязан там
   let j;
   try {
-    j = await req('/api/license/check', { key: l.key, fp: String(fp), device: deviceId() });
+    j = await req('/api/license/check', { key: l.key, fp: bound, device: deviceId() });
   } catch {
     return state(id, fp);
   }
-  if (j.ok && j.valid && (!j.plugin || j.plugin === id)) put(id, { fp: String(fp), ok: true, at: Date.now(), code: '', msg: '', latest: j.latest || '' });
+  if (j.ok && j.valid && (!j.plugin || j.plugin === id)) put(id, { fp: bound, ok: true, at: Date.now(), code: '', msg: '', latest: j.latest || '' });
   // ключ отвязали (сам в боте или админ) — сами не привязываем, иначе старый ПК заберёт ключ у нового. Пусть введут заново
   else if (j.ok && j.code === 'not_activated') put(id, { ok: false, at: 0, code: 'not_activated', msg: 'Ключ отвязан от этого ПК. Введи его снова, чтобы привязать сюда.' });
-  else if (j.ok && j.code === 'bound_other' && String(l.fp) !== String(fp)) return state(id, fp);            // просто другой аккаунт в Lumen — ключ не трогаем
+  else if (j.ok && j.code === 'bound_other' && String(l.fp) !== bound) return state(id, fp);            // старая запись без привязки — ключ не трогаем
   else if (j.ok || j.code) put(id, { ok: false, at: 0, code: j.code || 'bad', msg: j.msg || '' });
   return state(id, fp);
 }
@@ -178,7 +203,9 @@ async function checkAll(fp, force) {
   let changed = false;
   for (const [id, l] of Object.entries(all())) {
     if (!l.key || !isPaid(id)) continue;
-    if (!force && l.ok && String(l.fp) === String(fp) && Date.now() - (l.at || 0) < RECHECK) continue;
+    // новый аккаунт в Lumen — ключ сам начинает работать и на нём, пока не занято MAX_FP мест
+    if (fp && l.ok && !fpsOf(l).includes(String(fp)) && addFp(id, fp)) changed = true;
+    if (!force && l.ok && fpsOf(l).includes(String(fp)) && Date.now() - (l.at || 0) < RECHECK) continue;
     const before = allowed(id, fp);
     await check(id, fp);
     if (allowed(id, fp) !== before) changed = true;
@@ -197,7 +224,7 @@ function forget(id) {
 async function download(id, fp) {
   const l = get(id);
   if (!l?.key) throw new Error(MSG.not_activated);
-  const q = `?id=${encodeURIComponent(id)}&key=${encodeURIComponent(l.key)}&fp=${encodeURIComponent(fp || '')}&device=${encodeURIComponent(deviceId())}&dl=1`;
+  const q = `?id=${encodeURIComponent(id)}&key=${encodeURIComponent(l.key)}&fp=${encodeURIComponent(l.fp || fp || '')}&device=${encodeURIComponent(deviceId())}&dl=1`;
   let j;
   try {
     j = await req('/api/plugin/latest' + q);

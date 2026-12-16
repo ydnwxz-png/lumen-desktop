@@ -258,8 +258,8 @@ handle('upd:install', () => {
 });
 // Новости Lumen для колокольчика (пишет админ в боте). Кэш 3 минуты, без интернета — последняя копия.
 let newsCache = { at: 0, items: null };
-handle('app:news', async () => {
-  if (newsCache.items && Date.now() - newsCache.at < 3 * 60e3) return newsCache.items;
+handle('app:news', async (force) => {
+  if (!force && newsCache.items && Date.now() - newsCache.at < 20e3) return newsCache.items;
   try {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), 12000);
@@ -279,6 +279,34 @@ handle('app:news', async () => {
     return items;
   } catch {
     return newsCache.items || store.get('newsCache', []);
+  }
+});
+// Праздничное оформление: тот же сезон, что на сайте (переключается в боте). Кэш 30 минут; нет связи — последний
+// ответ, а если его нет — по датам по умолчанию (как на сервере).
+let seasonCache = { at: 0, s: null };
+const SEASON_DATES = [['birthday', '10-14', '10-16'], ['halloween', '10-25', '11-01'], ['newyear', '12-20', '01-14'], ['winter', '12-01', '12-19']];
+function seasonByDate() {
+  const d = new Date(), md = String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const hit = SEASON_DATES.find(([, a, b]) => (a <= b ? md >= a && md <= b : md >= a || md <= b));
+  return hit ? hit[0] : '';
+}
+handle('app:season', async () => {
+  if (seasonCache.s !== null && Date.now() - seasonCache.at < 30 * 60e3) return seasonCache.s;
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 10000);
+    const r = await fetch(LUMEN_API + '/api/season', { signal: ctl.signal, headers: { 'User-Agent': 'Lumen-Desktop' } });
+    clearTimeout(t);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    const s = ['winter', 'newyear', 'birthday', 'halloween'].includes(d.season) ? d.season : '';
+    seasonCache = { at: Date.now(), s };
+    store.set('seasonCache', { s, at: Date.now() });
+    return s;
+  } catch {
+    const old = store.get('seasonCache', null);
+    if (old && Date.now() - old.at < 3 * 86400e3) return old.s;
+    return seasonByDate();
   }
 });
 // «Что нового» — один раз после обновления: раздел CHANGELOG.md для текущей версии
