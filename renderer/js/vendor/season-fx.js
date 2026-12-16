@@ -5,7 +5,7 @@
 
    Чтобы почти не нагружать компьютер:
    — весь снег рисуется на ОДНОМ холсте, картинки снежинок готовятся один раз;
-   — 30 кадров в секунду (окно не в фокусе — 10), окно свёрнуто / вкладка скрыта — не рисуем вообще;
+   — 30 кадров в секунду, окно свёрнуто / вкладка скрыта — не рисуем вообще;
    — снежинок немного (зависит от размера окна, максимум opts.max);
    — «уменьшить движение» в системе — меньше и медленнее.
    LumenSeasonFX.start(season, { logo, z, max }) / LumenSeasonFX.stop() */
@@ -26,7 +26,7 @@
     if (styleEl) return;
     styleEl = document.createElement('style');
     styleEl.textContent = [
-      '.lmss-fx{position:fixed;inset:0;pointer-events:none}',
+      '.lmss-fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;contain:strict;will-change:transform}',
       '.lmss-mk{position:relative;display:inline-block;line-height:0}',
       '.lmss-hat{position:absolute;pointer-events:none;width:64%;left:-16%;top:-40%;transform:rotate(-20deg);transform-origin:50% 100%}',
       '.lmss-hat svg{display:block;width:100%;height:auto}',
@@ -67,7 +67,7 @@
     return 'rgba(' + (v >> 16) + ',' + ((v >> 8) & 255) + ',' + (v & 255) + ',' + a + ')';
   }
   function size() {
-    dpr = Math.min(2, g.devicePixelRatio || 1);
+    dpr = Math.min(1.5, g.devicePixelRatio || 1);   // больше не нужно: снежинки мягкие, а холст меньше — легче
     W = innerWidth; H = innerHeight;
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -100,7 +100,7 @@
   function frame(t) {
     raf = 0;
     if (!cv) return;
-    var fps = document.hasFocus() ? 30 : 10, gap = 1000 / fps;
+    var gap = 1000 / 30;
     if (t - lastDraw < gap - 2) return schedule();
     var dt = last ? Math.min(100, t - last) : gap;
     last = t; lastDraw = t;
@@ -143,8 +143,7 @@
   function schedule() {
     if (raf || tmr || !cv) return;
     if (document.hidden) return;                    // свёрнуто / другая вкладка — стоим
-    if (document.hasFocus()) raf = requestAnimationFrame(frame);
-    else tmr = setTimeout(function () { tmr = 0; raf = requestAnimationFrame(frame); }, 90);   // не в фокусе — реже
+    raf = requestAnimationFrame(frame);
   }
   function wake() { last = 0; schedule(); }
   function canvas(m) {

@@ -160,6 +160,8 @@
 .mac .lx .rail { padding-top: 46px; }
 .rail-logo { width: 46px; height: 46px; display: grid; place-items: center; margin-bottom: 14px; }
 .rail-logo .lmss-hat { width: 25px; left: 5px; top: 0; transform: rotate(-22deg); }
+[data-navpos='top'] .rail-logo .lmss-hat, [data-navpos='bottom'] .rail-logo .lmss-hat { width: 22px; left: 2px; top: -1px; }
+.rail-logo .lmss-hat svg { width: 100% !important; height: auto !important; }
 .mainc { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .lx .topbar { height: 76px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 16px 0 4px !important; -webkit-app-region: drag; }
 .lx .topbar > * { -webkit-app-region: no-drag; }
