@@ -698,6 +698,9 @@ body:has(#login) #app { visibility: hidden; }
 .plug.bad { border-color: rgba(248, 113, 113, .4); }
 .plug-lic { display: flex; align-items: center; gap: 7px; font-size: 12px; padding: 7px 10px; border-radius: 10px; background: rgba(var(--a-rgb), .08); color: var(--text-2); }
 .plug-lic.no { background: rgba(248, 113, 113, .1); color: var(--bad); }
+.plug-foot { flex-wrap: wrap; row-gap: 8px; min-width: 0; }
+.plug-foot > * { flex-shrink: 0; }
+.plug { min-width: 0; }
 .feat p, .plug p { margin: 0; font-size: 12.5px; color: var(--text-2); flex: 1; line-height: 1.45; }
 .feat-ic { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; background: var(--hover); color: var(--text-2); flex: none; transition: background .25s, color .25s; }
 .feat.on .feat-ic, .plug.on .feat-ic { background: rgba(var(--a-rgb), .15); color: var(--a1); }

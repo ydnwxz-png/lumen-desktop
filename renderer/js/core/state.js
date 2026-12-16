@@ -34,6 +34,7 @@ export const DEFAULT_SETTINGS = {
   hide: { on: false, nick: true, balance: true, buyers: true, orders: true, lots: false }, // режим «для стрима» // чёткость текста: normal | high
   nav: { pos: 'left', hide: [] }, // где панель разделов: left | top | bottom; какие разделы скрыть
   animations: true,
+  season: true, // праздничное оформление (снег зимой и т.п.) — сезон решает сервер, как на сайте
   notify: { mode: 'lumen', corner: 'br', sound: true, volume: 0.55, msgSound: 'lumen', orderSound: 'coins', preview: true, whenFocused: false, orders: true, allAccounts: true },
   pollInterval: 3,
   autoUpdate: true,

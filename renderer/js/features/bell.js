@@ -19,7 +19,7 @@ function dot() {
   $('[data-bell] .bdot')?.classList.toggle('hidden', !unread());
 }
 
-async function loadNews(first) {
+async function loadNews(first, force) {
   if (!window.api) {
     // демо: пример новости, чтобы было видно, как это выглядит
     news = [{ id: 1, title: 'Lumen 1.9 — новый дизайн', text: 'Главная со статистикой, кошелёк, календарь продаж и этот колокольчик. Новости сюда пишет разработчик.', url: '', ts: Math.floor(Date.now() / 1000) - 3600 }];
@@ -31,12 +31,12 @@ async function loadNews(first) {
   }
   if (!window.api.app?.news) return;
   try {
-    const items = await window.api.app.news();
+    const items = await window.api.app.news(!!force);
     const fresh = items.filter((n) => n.id > seenNews() && !news.some((o) => o.id === n.id));
     news = items;
     dot();
     // новая новость, пока человек в программе — показываем всплывашкой (кроме самого первого запуска)
-    if (!first && fresh.length && S.settings.bell?.news) {
+    if (!first && !pop && fresh.length && S.settings.bell?.news) {
       const n = fresh[0];
       toast(n.title, n.text.slice(0, 140), { icon: 'bell', ms: 9000, onClick: () => openBell() });
     }
@@ -62,7 +62,14 @@ export function initBell() {
       bus.emit('bell-add', { kind: 'upd', v: st.latest, title: `Вышел Lumen ${st.latest}`, text: st.state === 'ready' ? 'Уже скачан — нажми, чтобы обновиться за пару секунд.' : 'Нажми, чтобы скачать.', run: () => (st.state === 'ready' ? window.api.upd.install() : window.api.upd.download()) });
   });
   loadNews(true);
-  setInterval(loadNews, 10 * 60e3);
+  // новости приходят почти сразу: проверка раз в минуту + при возврате в окно программы
+  setInterval(() => loadNews(false), 60e3);
+  let lastFocus = 0;
+  window.addEventListener('focus', () => {
+    if (Date.now() - lastFocus < 15e3) return;
+    lastFocus = Date.now();
+    loadNews(false, true);
+  });
   dot();
 }
 
@@ -75,8 +82,10 @@ function ago(ts) {
   return new Date(ts).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
 }
 
-function openBell() {
+function openBell(fresh = true) {
   closeBell();
+  // открыли колокольчик — заодно спрашиваем сервер, нет ли новой новости, и перерисовываем
+  if (fresh && window.api?.app?.news) loadNews(false, true).then(() => pop && openBell(false));
   const all = [
     ...local.map((x, i) => ({ ...x, key: 'l' + i, isNew: x.ts > seenAt() })),
     ...news.map((n) => ({ kind: 'news', title: n.title, text: n.text, url: n.url, ts: n.ts * 1000, key: 'n' + n.id, isNew: n.id > seenNews() })),

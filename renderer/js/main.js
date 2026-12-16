@@ -21,6 +21,7 @@ import { mountHome, showHome } from './views/home.js';
 import { mountStatsView, showStatsView } from './views/statsv.js';
 import { openSupportPicker } from './features/support.js';
 import { initBell } from './features/bell.js';
+import { initSeason } from './features/season.js';
 import { initClub } from './features/club.js';
 import { mountDeals, showDeals } from './views/deals.js';
 import { mountFinance, showFinance } from './views/finance.js';
@@ -187,7 +188,7 @@ async function accPop(btn, top = false) {
     <div class="sepl"></div>
     <button class="row-it" data-prof>${icon('user', 17)}Мой профиль</button>
     <button class="row-it" data-nick>${icon('sparkles', 17)}Стиль ника</button>
-    <button class="row-it" data-sup>${icon('alert', 17)}Поддержка FunPay: не подтвердили заказ</button>
+    <button class="row-it" data-sup>${icon('alert', 17)}<span class="row-2">Поддержка FunPay<small>покупатель не подтвердил заказ</small></span></button>
     <button class="row-it" data-hidet>${icon(S.settings.hide?.on ? 'eye' : 'eyeOff', 17)}${S.settings.hide?.on ? 'Показать скрытые данные' : 'Скрыть данные (для стрима)'}</button>
     <button class="row-it" data-dndt>${icon(dnd ? 'bell' : 'moon', 17)}${dnd ? 'Выключить «Не беспокоить»' : 'Не беспокоить'}</button>
     <div class="sepl"></div>
@@ -389,6 +390,7 @@ async function boot() {
   initFx();
   initWatch();
   initBell();
+  initSeason();
   initClub();
   bus.on('nav', (v, sub) => go(v, sub));
   bus.on('status', setStatus);
