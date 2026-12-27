@@ -11,6 +11,8 @@
 const { app, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
+// обычный fs в Electron принимает app.asar за папку и не может удалить скачанный Lumen.app — удаляем настоящим
+const realFs = require('original-fs');
 
 const CHECK_EVERY = 4 * 3600e3;
 let send = () => {};
@@ -63,6 +65,7 @@ function canMac() {
 }
 const run = (cmd, args) => new Promise((res, rej) => execFile(cmd, args, { timeout: 120000 }, (e, out, err) => (e ? rej(new Error(String(err || e.message).slice(0, 200))) : res(out))));
 const macReady = (v) => path.join(MAC_DIR(), v, 'Lumen.app');
+const macClean = () => { try { realFs.rmSync(MAC_DIR(), { recursive: true, force: true, maxRetries: 3 }); } catch {} };
 let macBusy = false;
 let macRetry = null;
 
@@ -71,8 +74,11 @@ async function macDownload(v, asset) {
   macBusy = true;
   try {
     const dir = path.join(MAC_DIR(), v);
-    fs.rmSync(MAC_DIR(), { recursive: true, force: true });
-    fs.mkdirSync(dir, { recursive: true });
+    macClean();
+    // распаковываем в сторонке: Lumen.app на своём месте — значит, скачан целиком
+    const tmp = path.join(dir, 'new');
+    realFs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(tmp, { recursive: true });
     const zip = path.join(dir, 'update.zip');
     set({ state: 'downloading', latest: v, percent: 0 });
     const r = await fetch(asset.browser_download_url, { headers: { 'User-Agent': 'Lumen-Desktop' }, signal: AbortSignal.timeout(15 * 60e3) });
@@ -93,12 +99,13 @@ async function macDownload(v, asset) {
     // GitHub отдаёт хэш каждого файла релиза — сверяем, чтобы не поставить битый или подменённый
     const want = /^sha256:([0-9a-f]{64})$/i.exec(asset.digest || '')?.[1];
     if (want && sum.digest('hex') !== want.toLowerCase()) throw new Error('файл не совпал с тем, что на GitHub');
-    await run('/usr/bin/ditto', ['-x', '-k', zip, dir]);            // родная распаковка macOS: сохраняет подпись и права
+    await run('/usr/bin/ditto', ['-x', '-k', zip, tmp]);            // родная распаковка macOS: сохраняет подпись и права
     fs.rmSync(zip, { force: true });
-    const appDir = fs.readdirSync(dir).find((n) => n.endsWith('.app'));
+    const appDir = fs.readdirSync(tmp).find((n) => n.endsWith('.app'));
     if (!appDir) throw new Error('в архиве нет Lumen.app');
-    if (appDir !== 'Lumen.app') fs.renameSync(path.join(dir, appDir), macReady(v));
-    await run('/usr/bin/codesign', ['--verify', '--deep', macReady(v)]).catch(() => {});   // проверка целостности (подпись ad-hoc)
+    await run('/usr/bin/codesign', ['--verify', '--deep', path.join(tmp, appDir)]).catch(() => {});   // проверка целостности (подпись ad-hoc)
+    realFs.renameSync(path.join(tmp, appDir), macReady(v));
+    realFs.rmSync(tmp, { recursive: true, force: true });
     writePending(v);
     if (installOnReady) {
       installOnReady = false;
@@ -109,8 +116,10 @@ async function macDownload(v, asset) {
     set({ state: 'ready', latest: v, checkedAt: Date.now() });
     hooks.ready(v);
   } catch (e) {
-    fs.rmSync(MAC_DIR(), { recursive: true, force: true });
-    set({ state: 'error', error: 'Обновление: ' + String(e?.message || e).slice(0, 180) });
+    macClean();
+    installOnReady = false;   // не вышло при запуске — посреди работы сам не перезапускаемся
+    console.error('update:', e);
+    set({ state: 'manual', latest: v, why: 'Само не скачалось — нажми, чтобы попробовать ещё раз', checkedAt: Date.now() });
   } finally {
     macBusy = false;
   }
@@ -138,7 +147,7 @@ open "$APP"
 }
 
 function set(s) {
-  state = { ...state, ...s };
+  state = { ...state, why: '', ...s };
   const { asset, ...pub } = state;
   send(pub);
 }
@@ -190,6 +199,7 @@ async function check() {
     }
     else await manualCheck();
   } catch (e) {
+    installOnReady = false;
     set({ state: 'error', error: String(e?.message || e).slice(0, 200), checkedAt: Date.now() });
   }
 }
@@ -201,6 +211,7 @@ function init(onState, settingsFn, h) {
   repo = readRepo();
   const pend = readPending();
   if (pend && !newer(pend, app.getVersion())) writePending('');   // уже обновились
+  if (process.platform === 'darwin' && (!pend || !newer(pend, app.getVersion()))) macClean();   // остатки прошлых обновлений не нужны
   // в прошлый раз скачали, но не поставили (выключили ПК) — ставим сразу при запуске
   installOnReady = (canAuto() || canMac()) && !!pend && newer(pend, app.getVersion());
   if (canAuto()) {
@@ -222,7 +233,7 @@ function init(onState, settingsFn, h) {
         set({ state: 'ready', latest: i.version, checkedAt: Date.now() });
         hooks.ready(i.version);
       });
-      au.on('error', (e) => set({ state: 'error', error: String(e?.message || e).slice(0, 200) }));
+      au.on('error', (e) => (installOnReady = false, set({ state: 'error', error: String(e?.message || e).slice(0, 200) })));
     } catch {
       au = null; // нет electron-updater — работаем через проверку релиза
     }
@@ -243,6 +254,7 @@ module.exports = {
       // может, файл для Mac уже появился в релизе — проверяем ещё раз и ставим сами
       installOnReady = false;
       await manualCheck().catch(() => {});
+      if (state.state === 'available' && state.asset) return macDownload(state.latest, state.asset);
       if (state.state !== 'manual') return;
     }
     if (state.url) shell.openExternal(state.url);
