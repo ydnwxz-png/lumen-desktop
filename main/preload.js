@@ -58,9 +58,15 @@ contextBridge.exposeInMainWorld('api', {
     quit: () => call('app:quit'),
     win: (a) => call('win:ctl', a),
     on: (ch, fn) => {
-      if (!['nav:chat', 'app:focus', 'upd:state', 'auto:event', 'win:max'].includes(ch)) return;
+      if (!['nav:chat', 'app:focus', 'upd:state', 'auto:event', 'win:max', 'ov:cmd'].includes(ch)) return;
       ipcRenderer.on(ch, (_e, ...a) => fn(...a));
     },
+  },
+  ov: {
+    cfg: (c) => call('ov:cfg', c),
+    push: (s) => call('ov:push', s),
+    toggle: () => call('ov:toggle'),
+    done: (r) => call('ov:done', r),
   },
   ai: (cfg, messages) => call('ai:chat', cfg, messages),
   tr: (text) => call('tr:en', text),

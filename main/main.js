@@ -8,6 +8,7 @@ const updater = require('./updater');
 const automation = require('./automation');
 const discord = require('./discord');
 const backup = require('./backup');
+const makeOverlay = require('./overlay');
 
 const ROOT = path.join(__dirname, '..');
 const ICON = path.join(ROOT, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
@@ -512,8 +513,13 @@ function createWindow() {
   win.on('focus', () => {
     win.flashFrame(false);
     win.webContents.send('app:focus', true);
+    ov.setQuick(null); // в самом Lumen Alt+1…9 вставляет шаблоны
+    ov.pins();
   });
-  win.on('blur', () => win.webContents.send('app:focus', false));
+  win.on('blur', () => {
+    win.webContents.send('app:focus', false);
+    setTimeout(() => ov.pins(), 150);
+  });
   win.on('maximize', () => win.webContents.send('win:max', true));
   win.on('unmaximize', () => win.webContents.send('win:max', false));
   win.on('closed', () => {
@@ -662,6 +668,16 @@ async function toast(p) {
   w.webContents.send('toast', p);
 }
 
+// Оверлей поверх игры и быстрые ответы Alt+1…3 во всплывашке
+const ov = makeOverlay({ root: ROOT, handle, main: () => win });
+ipcMain.on('toast:quick', (e, q) => {
+  if (!toastWin || toastWin.isDestroyed() || e.sender !== toastWin.webContents) return;
+  ov.setQuick(q && { n: q.n, pick: (i) => toastWin && !toastWin.isDestroyed() && toastWin.webContents.send('toast:key', i) });
+});
+ipcMain.on('toast:pick', (_e, p) => ov.tell({ t: 'quick', node: p.node, i: p.i, id: p.id }));
+handle('ov:done', (r) => {
+  if (toastWin && !toastWin.isDestroyed()) toastWin.webContents.send('toast:done', r);
+});
 ipcMain.on('toast:size', (_e, h) => placeToast(+h || 0));
 ipcMain.on('toast:mouse', () => {});
 ipcMain.on('toast:click', (_e, node) => showMain(node));
@@ -913,6 +929,7 @@ app.on('before-quit', () => {
     discord.stop();
   } catch {}
   quitting = true;
+  ov.stop();
   automation.detach();
   store.flush();
 });
