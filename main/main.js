@@ -1,5 +1,5 @@
 // © 2026 Lumen. Все права защищены. Копирование, изменение и распространение этого кода запрещены без разрешения автора (см. LICENSE).
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, shell, Notification, screen, session, nativeTheme, clipboard, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, shell, Notification, screen, session, nativeTheme, clipboard, protocol, powerMonitor, powerSaveBlocker } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const store = require('./store');
@@ -82,7 +82,7 @@ handle('acc:add-browser', async () => {
   return addAccount(r.gk, r);
 });
 handle('acc:remove', async (id) => {
-  await automation.detach();
+  if (automation.current() === id) await automation.detach();   // удалили другой аккаунт — автоматика этого работает дальше
   sessions.delete(id);
   automation.forgetAccount(id);
   store.removeAccount(id);
@@ -362,6 +362,44 @@ handle('app:autostart', (on) => {
   if (on !== undefined) app.setLoginItemSettings({ openAtLogin: !!on, ...opts });
   return app.getLoginItemSettings(opts).openAtLogin;
 });
+// «Не давать компьютеру засыпать»: экран гаснет, а автоматика работает (крышку закрыл — уснёт всё равно)
+let awakeId = -1;
+function keepAwake(on) {
+  if (on && awakeId < 0) awakeId = powerSaveBlocker.start('prevent-app-suspension');
+  if (!on && awakeId >= 0) {
+    powerSaveBlocker.stop(awakeId);
+    awakeId = -1;
+  }
+  return awakeId >= 0;
+}
+handle('app:keepAwake', (on) => {
+  if (on !== undefined) store.set('keepAwake', !!on);
+  return keepAwake(!!store.get('keepAwake', false));
+});
+
+// После сна старые соединения с FunPay «мёртвые»: запрос висел бы 30 с, потом ещё раз — отсюда минута загрузки.
+// Просыпаемся — сразу берём новые соединения, а автоматике даём минуту, пока поднимется сеть.
+function freshNet() {
+  try {
+    const sym = Symbol.for('undici.globalDispatcher.1');
+    const old = globalThis[sym];
+    if (old && typeof old.constructor === 'function') {
+      globalThis[sym] = new old.constructor();
+      Promise.resolve(old.destroy && old.destroy()).catch(() => {});
+    }
+  } catch {}
+}
+function onWake() {
+  freshNet();
+  automation.wake();
+}
+// Экран просто заблокировали и разблокировали (без сна) — соединения живые, рвать их нельзя: оборвётся отправка
+let beat = Date.now();
+setInterval(() => (beat = Date.now()), 15e3);
+function onUnlock() {
+  if (Date.now() - beat > 45e3) onWake();
+}
+
 handle('app:quit', () => {
   quitting = true;
   app.quit();
@@ -823,6 +861,9 @@ function pluginPage(req) {
 
 app.whenReady().then(() => {
   if (!gotLock) return;
+  keepAwake(!!store.get('keepAwake', false));
+  powerMonitor.on('resume', onWake);
+  powerMonitor.on('unlock-screen', onUnlock);
   protocol.handle('lumen-plugin', (req) => {
     try {
       return pluginPage(req);

@@ -124,6 +124,7 @@ async function detach() {
   clearInterval(licTimer);
   licTimer = null;
   if (cur?.engine.running) await cur.engine.stop().catch(() => {});
+  else await cur?.engine.plugins.stopLive().catch(() => {});
   try {
     cur?.engine.plugins.flush();
   } catch {}
@@ -147,6 +148,11 @@ module.exports = {
     if (opts.accounts) accountsList = opts.accounts;
   },
   forgetAccount: (id) => accCache.delete(id),
+  current: () => cur?.accId || null,
+  // компьютер проснулся — движок минуту ждёт сеть, плагины не спамят ошибками
+  wake: () => {
+    if (cur && cur.engine && cur.engine.wake) cur.engine.wake();
+  },
   attach,
   detach,
   syncMode,
@@ -169,7 +175,10 @@ module.exports = {
     if (action === 'toggle') await e.plugins.setEnabled(id, a);
     if (action === 'setting') e.plugins.setSetting(id, a, b);
     if (action === 'remove') await e.plugins.remove(id);
-    if (action === 'reload') await e.plugins.loadAll();
+    if (action === 'reload') {
+      await e.plugins.loadAll();
+      if (e.running) await e.plugins.call('onStart', {});
+    }
     if (action === 'call') return e.plugins.pageCall(id, a, b);
     if (action === 'install') {
       const p = await e.plugins.install(id, a);

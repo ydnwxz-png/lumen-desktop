@@ -2,6 +2,7 @@
 // Раздел «Статистика» (отдельная кнопка слева): показатели, динамика, когда покупают, топ товаров,
 // разделы, календарь, покупатели, последние продажи. Считается из продаж FunPay (Сделки → Продажи).
 import { $, esc, avatar, fmtNum, plural } from '../core/util.js';
+import { openWrapped, wrappedYear } from '../features/wrapped.js';
 import { icon } from '../core/icons.js';
 import { S, bus } from '../core/state.js';
 import { seg } from '../ui/kit.js';
@@ -51,12 +52,15 @@ export function mountStatsView(c) {
   root = c;
   root.innerHTML = `<div class="page sv">
     <div class="page-head"><div><div class="dim" style="font-size:13px">по продажам на FunPay</div><h1>Статистика</h1></div><span class="grow"></span>
+      ${wrappedYear() ? `<button class="btn wr-btn" data-wrapped>🎁 Итоги ${wrappedYear()}</button>` : ''}
       <div class="seg" data-p>${PERIODS.map(([v, n]) => `<button data-v="${v}">${n}</button>`).join('')}</div>
       <button class="ibtn" data-reload data-tip="Загрузить заново">${icon('refresh', 18)}</button></div>
     <div data-body></div></div>`;
   initTip();
   seg($('[data-p]', root), V.period, (v) => ((V.period = v), load()));
   $('[data-reload]', root).onclick = () => load(true);
+  const wb = $('[data-wrapped]', root);
+  if (wb) wb.onclick = () => openWrapped();
   root.addEventListener('click', (e) => {
     const o = e.target.closest('[data-o]');
     if (o?.dataset.o) return openOrder(o.dataset.o);

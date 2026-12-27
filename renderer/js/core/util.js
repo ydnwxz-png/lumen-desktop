@@ -51,10 +51,18 @@ const ORDER_RE = /#([A-Z0-9]{8})\b/g;
 
 /** Текст сообщения → безопасный HTML: ссылки, номера заказов, переносы. */
 export function richText(text) {
-  let s = esc(text);
-  s = s.replace(URL_RE, (u) => `<a class="lnk" href="${u}" data-ext="${u}">${u.length > 60 ? u.slice(0, 57) + '…' : u}</a>`);
-  s = s.replace(ORDER_RE, (m, id) => `<a class="order-lnk" data-order="${id}">#${id}</a>`);
-  return s.replace(/\n/g, '<br>');
+  // Делим исходный текст на ссылки, номера заказов и остальное за один проход: раньше номер вида #ABCD1234
+  // внутри ссылки ломал разметку сообщения, а длинная ссылка могла обрезаться посреди &amp;
+  const src = String(text ?? '');
+  const plain = (t) => esc(t).replace(ORDER_RE, (m, id) => `<a class="order-lnk" data-order="${id}">#${id}</a>`);
+  let out = '';
+  let at = 0;
+  for (const m of src.matchAll(URL_RE)) {
+    const u = m[0];
+    out += plain(src.slice(at, m.index)) + `<a class="lnk" href="${esc(u)}" data-ext="${esc(u)}">${esc(u.length > 60 ? u.slice(0, 57) + '…' : u)}</a>`;
+    at = m.index + u.length;
+  }
+  return (out + plain(src.slice(at))).replace(/\n/g, '<br>');
 }
 
 export const stripZW = (s) => String(s || '').replace(/[​-‍⁠﻿]/g, '');

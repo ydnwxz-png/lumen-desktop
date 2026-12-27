@@ -49,6 +49,9 @@ function writeDir(dir, files) {
   return n;
 }
 
+// Ключ ИИ — такой же секрет, как golden_key: кладём в файл, только если человек сам выбрал «Аккаунты»
+const noAiKey = (s, keep) => (keep || !s.ai ? s : { ...s, ai: { ...s.ai, key: '' } });
+
 function make(parts) {
   const want = new Set((parts || []).filter((p) => PARTS.includes(p)));
   const settings = store.get('settings', {}) || {};
@@ -59,7 +62,7 @@ function make(parts) {
     const t = store.get('bgType', '');
     if (t && fs.existsSync(ud('background.bin'))) out.parts.look.bg = { type: t, data: fs.readFileSync(ud('background.bin')).toString('base64') };
   }
-  if (want.has('settings')) out.parts.settings = { settings: pick(LOOK_KEYS, false), supportText: store.get('supportText', ''), supportBatch: store.get('supportBatch', 5) };
+  if (want.has('settings')) out.parts.settings = { settings: noAiKey(pick(LOOK_KEYS, false), want.has('accounts')), supportText: store.get('supportText', ''), supportBatch: store.get('supportBatch', 5) };
   if (want.has('templates')) out.parts.templates = store.get('templates', null);
   if (want.has('chats')) {
     const kv = {};
@@ -126,7 +129,7 @@ async function apply(token, parts, { addAccount, automation }) {
   if (want.has('look') && p.look) {
     const ls = Object.fromEntries(Object.entries(p.look.settings || {}).filter(([k]) => LOOK_KEYS.includes(k)));
     Object.assign(cur, ls);
-    if (p.look.bg?.data && /^(image|video)\//.test(p.look.bg.type)) {
+    if (typeof p.look.bg?.data === 'string' && /^(image\/(png|jpeg|webp|gif)|video\/(mp4|webm))$/.test(p.look.bg.type)) {
       fs.writeFileSync(ud('background.bin'), Buffer.from(p.look.bg.data, 'base64'));
       store.set('bgType', p.look.bg.type);
       cur.bgVer = Date.now();
@@ -135,7 +138,9 @@ async function apply(token, parts, { addAccount, automation }) {
     done.push('вид');
   }
   if (want.has('settings') && p.settings) {
+    const aiKey = cur.ai?.key;
     Object.assign(cur, Object.fromEntries(Object.entries(p.settings.settings || {}).filter(([k]) => !LOOK_KEYS.includes(k))));
+    if (cur.ai && !cur.ai.key && aiKey) cur.ai = { ...cur.ai, key: aiKey };   // в файле ключа нет — свой не теряем
     if (typeof p.settings.supportText === 'string') store.set('supportText', p.settings.supportText);
     if (p.settings.supportBatch) store.set('supportBatch', p.settings.supportBatch);
     done.push('настройки');

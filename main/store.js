@@ -52,7 +52,15 @@ function saveNow() {
 
 function save() {
   if (timer) return;
-  timer = setTimeout(saveNow, 400);
+  timer = setTimeout(() => {
+    try {
+      saveNow();
+    } catch {
+      // файл на миг занят (антивирус, бэкап) — не роняем программу, пробуем ещё раз
+      timer = null;
+      setTimeout(save, 1000);
+    }
+  }, 400);
 }
 
 const canCrypt = () => {

@@ -628,11 +628,13 @@ async function acc(w) {
 async function sys(w) {
   head(w, 'Система', 'Запуск, трей, конфиденциальность, игры и Discord.');
   const auto = window.api ? await window.api.app.autostart().catch(() => false) : false;
+  const awake = window.api?.app?.keepAwake ? await window.api.app.keepAwake().catch(() => false) : false;
   w.append(
     group(
-      row('Запускать вместе с Windows', 'Сразу в трей, сообщения приходят в фоне', sw(auto, (v) => window.api?.app.autostart(v))),
+      row('Запускать вместе с системой', 'Сразу в трей, сообщения приходят в фоне', sw(auto, (v) => window.api?.app.autostart(v))),
       row('Крестик сворачивает в трей', 'Чтобы закрыть совсем — правый клик по значку в трее', sw(S.settings.tray, (v) => set((s) => (s.tray = v)))),
-      row('Запускать свёрнутым', '', sw(S.settings.startMinimized, (v) => set((s) => (s.startMinimized = v))))
+      row('Запускать свёрнутым', '', sw(S.settings.startMinimized, (v) => set((s) => (s.startMinimized = v)))),
+      row('Не давать компьютеру засыпать', 'Экран может гаснуть, а автоматика и плагины работают. Закрытая крышка ноутбука всё равно усыпит его', sw(awake, (v) => window.api?.app.keepAwake(v)))
     )
   );
   // конфиденциальность

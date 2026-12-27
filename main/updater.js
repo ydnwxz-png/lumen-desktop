@@ -79,15 +79,20 @@ async function macDownload(v, asset) {
     if (!r.ok || !r.body) throw new Error(`GitHub ответил ${r.status}`);
     const total = +r.headers.get('content-length') || asset.size || 0;
     const out = fs.createWriteStream(zip);
+    const sum = require('crypto').createHash('sha256');
     let got = 0, last = 0;
     for await (const chunk of r.body) {
       got += chunk.length;
+      sum.update(chunk);
       if (!out.write(chunk)) await new Promise((ok) => out.once('drain', ok));
       const pc = total ? Math.round(got / total * 100) : 0;
       if (pc !== last) { last = pc; set({ state: 'downloading', percent: pc }); }
     }
     await new Promise((ok, bad) => out.end((e) => (e ? bad(e) : ok())));
     if (total && got !== total) throw new Error('файл скачался не полностью');
+    // GitHub отдаёт хэш каждого файла релиза — сверяем, чтобы не поставить битый или подменённый
+    const want = /^sha256:([0-9a-f]{64})$/i.exec(asset.digest || '')?.[1];
+    if (want && sum.digest('hex') !== want.toLowerCase()) throw new Error('файл не совпал с тем, что на GitHub');
     await run('/usr/bin/ditto', ['-x', '-k', zip, dir]);            // родная распаковка macOS: сохраняет подпись и права
     fs.rmSync(zip, { force: true });
     const appDir = fs.readdirSync(dir).find((n) => n.endsWith('.app'));

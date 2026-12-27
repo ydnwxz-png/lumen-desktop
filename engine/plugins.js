@@ -23,6 +23,7 @@ export class Plugins {
     this.shared = new Store(path.join(dir, '.lumen', 'plugins.json'), { plugins: {} });
     // ключи платных плагинов: main/license.js подставляет { isPaid, allowed, state }. Нет — все плагины бесплатные (тесты, движок без окна)
     this.license = null;
+    this.live = new Set();   // у кого уже вызван onStart и ещё не вызван onStop
     this.licFp = null;   // ID аккаунта FunPay, к которому привязываются ключи (тот, под которым работает автоматика)
   }
 
@@ -48,8 +49,24 @@ export class Plugins {
       if (was === now) continue;
       const hook = now ? 'onStart' : 'onStop';
       if (typeof p.plugin[hook] !== 'function') continue;
+      now ? this.live.add(p.id) : this.live.delete(p.id);
       try {
         await withTimeout(Promise.resolve(p.plugin[hook].call(p.plugin, {}, this.api(p.id))), TIMEOUT);
+      } catch (err) {
+        this.e.log('error', `Плагин «${p.meta.name}»: ${err.message || err}`);
+      }
+    }
+  }
+
+  /** Остановить всё, что запущено: перед перезагрузкой плагинов, сменой аккаунта и выходом.
+   *  Иначе таймеры плагина продолжали работать на старом аккаунте или запускались по второму разу. */
+  async stopLive() {
+    for (const id of [...this.live]) {
+      this.live.delete(id);
+      const p = this.list.get(id);
+      if (typeof p?.plugin.onStop !== 'function') continue;
+      try {
+        await withTimeout(Promise.resolve(p.plugin.onStop.call(p.plugin, {}, this.api(id))), TIMEOUT);
       } catch (err) {
         this.e.log('error', `Плагин «${p.meta.name}»: ${err.message || err}`);
       }
@@ -107,6 +124,8 @@ export class Plugins {
     const pj = path.join(this.dir, 'package.json');
     if (!fs.existsSync(pj)) fs.writeFileSync(pj, '{ "type": "module" }\n');
     const files = fs.readdirSync(this.dir).filter((f) => /\.(m?js|cjs)$/.test(f));
+    await this.stopLive();
+    for (const p of this.list.values()) if (p.store?.timer) p.store.flush();   // несохранённые данные — на диск, до перезагрузки
     this.list.clear();
     for (const f of files) await this.load(f);
     return this.all();
@@ -179,8 +198,8 @@ export class Plugins {
       // все аккаунты, добавленные в Lumen: [{ id, userId, username, active, account }]
       accounts: async () => {
         const list = e.accountsFn ? await e.accountsFn() : [{ id: '', userId: e.me?.userId, username: e.me?.username, active: true, account: e.acc }];
-        // платный плагин: 1 ключ = 1 аккаунт FunPay — другие аккаунты ему не видны
-        if (this.license?.isPaid(id)) return list.filter((a) => String(a.userId) === this.fp());
+        // платный плагин видит только те аккаунты FunPay, на которых работает его ключ (до 3)
+        if (this.license?.isPaid(id)) return list.filter((a) => this.license.allowed(id, a.userId));
         return list;
       },
       storage: {
@@ -215,13 +234,50 @@ export class Plugins {
 
   /** Вызвать обработчик у всех включённых плагинов. Ошибка одного не мешает остальным. */
   async call(hook, ev) {
+    if (hook === 'onTick') return this.tick(ev);
     for (const p of this.list.values()) {
-      if (!this.enabled(p.id) || typeof p.plugin[hook] !== 'function') continue;
+      if (hook === 'onStop' ? !this.live.has(p.id) : !this.enabled(p.id)) continue;
+      if (hook === 'onStart') this.live.add(p.id);
+      if (hook === 'onStop') this.live.delete(p.id);
+      if (typeof p.plugin[hook] !== 'function') continue;
       try {
         await withTimeout(Promise.resolve(p.plugin[hook].call(p.plugin, ev, this.api(p.id))), TIMEOUT);
       } catch (err) {
         this.e.log('error', `Плагин «${p.meta.name}» (${hook}): ${err.message || err}`);
       }
+    }
+  }
+
+  /** onTick — раз в минуту. Каждый плагин сам по себе: медленный не тормозит остальных и поднятие лотов,
+   *  и не запускается заново, пока не закончил прошлый раз. Долго думать ему можно (сеть, сайты) — это не ошибка.
+   *  Ошибки сразу после пробуждения компьютера (сети ещё нет) — тихо в журнал, без уведомления. */
+  tick(ev) {
+    for (const p of this.list.values()) {
+      if (!this.enabled(p.id) || typeof p.plugin.onTick !== 'function') continue;
+      const now = Date.now();
+      if (p.tickAt) {
+        if (now - p.tickAt > 5 * 60e3 && !p.tickWarned) {
+          p.tickWarned = true;
+          this.e.log('warn', `Плагин «${p.meta.name}»: onTick выполняется дольше 5 минут`);
+        }
+        continue;
+      }
+      p.tickAt = now;
+      p.tickWarned = false;
+      Promise.resolve()
+        .then(() => p.plugin.onTick.call(p.plugin, ev, this.api(p.id)))
+        .catch((err) => {
+          const msg = `Плагин «${p.meta.name}» (onTick): ${err.message || err}`;
+          const quiet = this.e.waking?.() || (p.tickErrAt && Date.now() - p.tickErrAt < 60 * 60e3 && p.tickErrMsg === msg);
+          if (!quiet) {
+            p.tickErrAt = Date.now();
+            p.tickErrMsg = msg;
+          }
+          this.e.log(quiet ? 'warn' : 'error', msg);          // одна и та же ошибка — уведомление не чаще раза в час
+        })
+        .finally(() => {
+          p.tickAt = 0;
+        });
     }
   }
 
@@ -233,6 +289,8 @@ export class Plugins {
     const was = this.enabled(id);
     this.cfg(id).on = !!on;
     this.saveConf();
+    if (on && !was) this.live.add(id);
+    if (!on) this.live.delete(id);
     try {
       if (on && !was && p.plugin.onStart) await withTimeout(Promise.resolve(p.plugin.onStart({}, this.api(id))), TIMEOUT);
       if (!on && was && p.plugin.onStop) await withTimeout(Promise.resolve(p.plugin.onStop({}, this.api(id))), TIMEOUT);

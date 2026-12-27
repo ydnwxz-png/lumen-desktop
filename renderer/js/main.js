@@ -22,6 +22,7 @@ import { mountStatsView, showStatsView } from './views/statsv.js';
 import { openSupportPicker } from './features/support.js';
 import { initBell } from './features/bell.js';
 import { initSeason } from './features/season.js';
+import { openWrapped, wrappedYear } from './features/wrapped.js';
 import { initClub } from './features/club.js';
 import { mountDeals, showDeals } from './views/deals.js';
 import { mountFinance, showFinance } from './views/finance.js';
@@ -392,6 +393,14 @@ async function boot() {
   initBell();
   initSeason();
   initClub();
+  // «Итоги года» — один раз за сезон подсказываем, что они готовы (через минуту после входа)
+  setTimeout(() => {
+    const y = wrappedYear();
+    if (!y || S.demo || !S.me || S.settings.wrappedSeen === y) return;
+    S.settings.wrappedSeen = y;
+    saveSettings();
+    toast(`🎁 Твои итоги ${y} готовы`, 'Сколько заработал, лучший день и хит продаж — красивой картинкой', { onClick: () => openWrapped(), ms: 12000 });
+  }, 60e3);
   bus.on('nav', (v, sub) => go(v, sub));
   bus.on('status', setStatus);
   bus.on('switch-account', startAccount);

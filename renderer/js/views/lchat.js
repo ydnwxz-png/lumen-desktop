@@ -156,7 +156,7 @@ function draw(stick, keepOld) {
     const cl = CL[m.c] || CL.app;
     const q = m.r && byId.get(m.r);
     const mine = V.tok && String(m.u) === String(V.tok.fp_id);
-    html += `<div class="lc-msg${mine ? ' me' : ''}" data-mid="${m.id}">${avatar(m)}<div>
+    html += `<div class="lc-msg${mine ? ' me' : ''}" data-mid="${+m.id || 0}">${avatar(m)}<div>
       <div class="lc-head"><span class="nick" data-uid="${+m.u || 0}">${esc(m.n || 'id' + m.u)}</span><span title="${cl[1]}">${cl[0]}</span><span class="lc-meta">${hm(m.ts)}</span></div>
       ${q ? `<div class="lc-quote">↪ ${esc(q.n || '')}: ${esc(q.t)}</div>` : ''}
       <div class="lc-text">${richText(m.t)}</div></div></div>`;

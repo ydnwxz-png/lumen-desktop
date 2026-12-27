@@ -36,12 +36,22 @@ export function cancelLater(id) {
 export async function sendLaterNow(id) {
   const x = L.list.find((y) => y.id === id);
   if (!x) return;
+  const acc = key();
   cancelLater(id);
   try {
     await S.backend.send(x.chat, x.text);
     toast('Отложенное сообщение ушло', `${x.name}: ${x.text}`, { kind: 'ok', icon: 'clock', ms: 3000 });
     pollNow();
   } catch (e) {
+    // нет интернета или FunPay просит подождать — сообщение точно не ушло: вернём в список и попробуем ещё раз
+    // (раньше оно пропадало). При других ошибках не повторяем, чтобы покупатель не получил его дважды.
+    if (acc === key() && /Нет интернета|HTTP 429|не спешить|HTTP 5\d\d/.test(e?.message || '') && (x.tries || 0) < 30) {
+      L.list.push({ ...x, tries: (x.tries || 0) + 1, at: Date.now() + 60e3 });
+      L.list.sort((a, b) => a.at - b.at);
+      save();
+      if (!x.tries) toast('Отложенное сообщение пока не ушло', `${x.name}: попробую ещё раз через минуту`, { icon: 'clock', ms: 4000 });
+      return;
+    }
     err(`Не отправилось отложенное сообщение в чат ${x.name}`, e);
   }
 }

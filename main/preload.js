@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('api', {
     flash: () => call('app:flash'),
     chrome: (c) => call('app:chrome', c),
     autostart: (on) => call('app:autostart', on),
+    keepAwake: (on) => call('app:keepAwake', on),
     quit: () => call('app:quit'),
     win: (a) => call('win:ctl', a),
     on: (ch, fn) => {

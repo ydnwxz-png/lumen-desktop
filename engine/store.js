@@ -29,7 +29,15 @@ export class Store {
   }
   save() {
     if (this.timer) return;
-    this.timer = setTimeout(() => this.flush(), 300);
+    this.timer = setTimeout(() => {
+      try {
+        this.flush();
+      } catch {
+        // файл на миг занят (антивирус, бэкап) — не роняем программу, пробуем ещё раз
+        this.timer = null;
+        setTimeout(() => this.save(), 1000);
+      }
+    }, 300);
   }
   flush() {
     clearTimeout(this.timer);

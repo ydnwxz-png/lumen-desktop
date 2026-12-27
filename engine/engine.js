@@ -142,7 +142,8 @@ export class Engine extends EventEmitter {
   }
 
   async loop() {
-    if (!this.running) return;
+    if (!this.running || this.looping) return;   // прошлый опрос ещё идёт — второй сразу не начинаем, иначе ответ уйдёт дважды
+    this.looping = true;
     try {
       await this.tick();
       this.errors = 0;
@@ -150,7 +151,9 @@ export class Engine extends EventEmitter {
     } catch (e) {
       this.errors++;
       this.setStatus('error', e.message);
-      if (this.errors === 1 || this.errors % 10 === 0) this.log('warn', 'FunPay: ' + e.message);
+      if (!this.waking() && (this.errors === 1 || this.errors % 10 === 0)) this.log('warn', 'FunPay: ' + e.message);
+    } finally {
+      this.looping = false;
     }
     if (!this.running) return;
     const base = Math.max(2000, +this.cfg.pollMs || 4000);
@@ -492,8 +495,32 @@ export class Engine extends EventEmitter {
 
   // ---------------------------------------------------------------- раз в минуту: напоминания, поднятие
 
+  /** Компьютер проснулся: сеть ещё поднимается — минуту не дёргаем плагины и поднятие, опрос FunPay сразу. */
+  wake(ms = 45e3) {
+    this.wakeUntil = Date.now() + ms;
+    this.errors = 0;
+    if (this.running) {
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.loop(), 3000);
+    }
+  }
+
+  waking() {
+    return Date.now() < (this.wakeUntil || 0);
+  }
+
   async slowTick() {
-    if (!this.running) return;
+    if (!this.running || this.waking()) return;
+    if (this.slowBusy) return;              // прошлый ещё идёт (медленная сеть) — не копим вызовы
+    this.slowBusy = true;
+    try {
+      await this._slowTick();
+    } finally {
+      this.slowBusy = false;
+    }
+  }
+
+  async _slowTick() {
     const now = Date.now();
     const st = this.state.data;
     const due = st.reminders.filter((r) => r.at <= now);
