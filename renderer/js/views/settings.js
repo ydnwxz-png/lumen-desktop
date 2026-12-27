@@ -2,6 +2,7 @@
 // Настройки: вид, ник, уведомления, шаблоны, автоответы, ИИ, аккаунты, система.
 import { $, esc, el, avatar, copyText } from '../core/util.js';
 import { icon , logoSvg } from '../core/icons.js';
+import { keyName, syncOverlay } from '../features/overlay.js';
 import { S, bus, saveSettings, saveTemplates, DEFAULT_SETTINGS } from '../core/state.js';
 import { seg, switchEl, confirmBox, promptBox, modal, ok, err, toast, busy } from '../ui/kit.js';
 import { themePreview, applyTheme, currentTheme, cleanTheme, myThemes, saveMyTheme, deleteMyTheme, downloadTheme, setBackground } from '../features/themes.js';
@@ -20,6 +21,7 @@ const SECTIONS = [
   ['nick', 'Ник Lumen FX', 'sparkles'],
   ['chat', 'Чаты и шаблоны', 'chat'],
   ['notify', 'Уведомления', 'bell'],
+  ['game', 'Поверх игры', 'gamepad'],
   ['ai', 'ИИ-помощник', 'wand'],
   ['acc', 'Аккаунты', 'users'],
   ['backup', 'Бэкап и перенос', 'archive'],
@@ -78,7 +80,7 @@ function show(sec) {
   page.classList.toggle('nick-mode', sec === 'nick'); // редактор ника — на весь экран, без прокрутки
   const wrap = el('<div class="stagger"></div>');
   page.append(wrap);
-  ({ look, ui, backup: backupSec, nick, chat, notify: notif, ai, acc, sys, about })[sec](wrap);
+  ({ look, ui, backup: backupSec, nick, chat, notify: notif, game: gameSec, ai, acc, sys, about })[sec](wrap);
 }
 
 function head(w, t, sub) {
@@ -476,6 +478,79 @@ function notif(w) {
       row('Часы', '', span),
       row('Отвечать покупателям', 'Один раз в чат. Если бот или автоматика уже ответили — не пишу', sw(d.reply, (v) => set((s) => (s.dnd.reply = v)))),
       tRow
+    )
+  );
+}
+
+// Оверлей поверх игры: клавиша, быстрые ответы, «Я в игре»
+function gameSec(w) {
+  head(w, 'Поверх игры', 'Чаты, заказы и управление прямо в игре — не сворачивая её.');
+  const o = S.settings.overlay;
+  const ov = window.api?.ov;
+  const keyBtn = el(`<button class="btn sm" style="min-width:110px;justify-content:center"></button>`);
+  const label = () => (keyBtn.textContent = keyName(S.settings.overlay.key));
+  label();
+  keyBtn.onclick = () => {
+    keyBtn.textContent = 'Нажми клавиши…';
+    const stop = () => (removeEventListener('keydown', on, true), keyBtn.removeEventListener('blur', off));
+    const off = () => (stop(), label());
+    const on = async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') return off();
+      const m = /^(?:Key([A-Z])|Digit(\d)|(F\d{1,2})|(Backquote|Insert|Home|End|PageUp|PageDown))$/.exec(e.code);
+      if (!m) return;
+      const mods = [e.ctrlKey && 'Control', e.metaKey && 'Command', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean);
+      const main = m[1] || m[2] || m[3] || (m[4] === 'Backquote' ? '`' : m[4]);
+      if (!mods.some((x) => x !== 'Shift') && (m[1] || m[2] || m[4] === 'Backquote')) return toast('Добавь Alt или Ctrl', 'Одна буква мешала бы печатать', { icon: 'keyboard', ms: 3000 });
+      if (/^Alt\+[1-3]$/.test([...mods, main].join('+'))) return toast('Alt+1…3 заняты быстрыми ответами', 'Выбери другую', { icon: 'keyboard', ms: 3000 });
+      stop();
+      const old = S.settings.overlay.key;
+      set((s) => (s.overlay.key = [...mods, main].join('+')));
+      if (!(await syncOverlay())) {
+        set((s) => (s.overlay.key = old));
+        err('Эта клавиша уже занята другой программой', 'Выбери другую');
+      }
+      label();
+    };
+    addEventListener('keydown', on, true);
+    keyBtn.addEventListener('blur', off);
+  };
+  const openB = el(`<button class="btn sm" ${ov ? '' : 'disabled'}>${icon('play', 14)}Открыть</button>`);
+  openB.onclick = () => (S.settings.overlay.on ? ov.toggle() : toast('Сначала включи', '', { ms: 2000 }));
+  const op = el(`<input type="range" class="range" min="20" max="100" step="5" value="${o.op}">`);
+  op.oninput = () => set((s) => (s.overlay.op = +op.value));
+  const input = (val, fn) => {
+    const i = el(`<input class="input" maxlength="300" value="${esc(val || '')}">`);
+    i.onchange = () => fn(i.value.trim());
+    return i;
+  };
+  const isMac = /Mac/.test(navigator.platform);
+  const quick = [0, 1, 2].map((k) => {
+    const r = el(`<div class="row" style="gap:10px;width:100%"><span class="kbd" style="margin:0;flex:none">${isMac ? '⌥' : 'Alt '}${k + 1}</span></div>`);
+    const i = input(o.quick[k], (v) => set((s) => (s.overlay.quick = [0, 1, 2].map((x) => (x === k ? v : s.overlay.quick[x] || '')))));
+    i.classList.add('grow');
+    r.append(i);
+    return r;
+  });
+  const col = (title, sub, ...kids) => {
+    const r = el(`<div class="set-row col"><div class="lbl"><b>${title}</b><span>${sub}</span></div></div>`);
+    r.append(...kids);
+    return r;
+  };
+  w.append(
+    group(
+      row('Включить', 'Игра должна быть в режиме «Полноэкранный в окне»', sw(o.on, async (v) => {
+        set((s) => (s.overlay.on = v));
+        if (!(await syncOverlay())) err('Клавиша занята другой программой', 'Выбери другую ниже');
+      })),
+      row('Клавиша', 'Открыть и закрыть. Нажми, чтобы поменять', keyBtn),
+      row('Закреплённые панели', 'Насколько они заметны, пока играешь', op),
+      row('Посмотреть', '', openB)
+    ),
+    group(
+      col('Быстрые ответы', 'Когда всплыло сообщение — нажми, и ответ уйдёт сразу. Пустой не показывается', ...quick),
+      col('Режим «Я в игре»', 'Включается в самом оверлее. Каждому, кто напишет, уйдёт один раз', input(o.game, (v) => set((s) => (s.overlay.game = v))))
     )
   );
 }

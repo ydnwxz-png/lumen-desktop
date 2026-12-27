@@ -5,6 +5,7 @@ import { toast } from '../ui/kit.js';
 import { avatar, esc } from '../core/util.js';
 import { icon } from '../core/icons.js';
 import { nlog, reallyFocused } from './poller.js';
+import { overlayOpen, quickFor, whoText } from './overlay.js';
 
 let ac;
 // Звуки собираются синтезатором прямо в приложении — без файлов. Нота: [частота, старт(с), длина(с), форма, громкость, скольжение-до]
@@ -78,10 +79,12 @@ export function notify(p) {
     });
     return;
   }
+  // оверлей открыт — новое сообщение уже видно в нём
+  if (!p.test && overlayOpen()) return log('видно в оверлее');
   window.api.app.flash();
   log(n.mode === 'system' ? 'показано (Windows)' : 'показано');
   if (n.mode === 'system') window.api.app.notify({ title: p.title, body, node: p.node });
-  else window.api.app.toast({ title: p.title, body, avatar: p.avatar, name: p.name || p.title, node: p.node, kind: p.kind, corner: n.corner, theme: themeColors() });
+  else window.api.app.toast({ title: p.title, body, avatar: p.avatar, name: p.name || p.title, node: p.node, kind: p.kind, corner: n.corner, theme: themeColors(), quick: p.kind === 'msg' && (p.node || p.test) ? quickFor() : [], who: p.test ? 'новый покупатель' : /^acc:/.test(p.node || '') ? '' : whoText(p.name) });
 }
 
 let lastBadge = -1;

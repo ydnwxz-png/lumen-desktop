@@ -28,6 +28,7 @@ import { mountDeals, showDeals } from './views/deals.js';
 import { mountFinance, showFinance } from './views/finance.js';
 import { mountLots, showLots } from './views/lots.js';
 import { initWatch } from './features/watch.js';
+import { initOverlay } from './features/overlay.js';
 import { mountAutomation, showAutomation } from './views/automation.js';
 import { mountPluginPages, showPluginPage, syncPluginRail } from './features/plugpages.js';
 import { mountSettings, showSettings } from './views/settings.js';
@@ -101,6 +102,8 @@ function shell() {
     if (n) go(n.dataset.nav);
     if (e.target.closest('[data-browser]')) S.backend?.openBrowser('https://funpay.com/');
   };
+  // панель сверху не помещается целиком — листается колёсиком
+  $('.rail').addEventListener('wheel', (e) => { if (e.currentTarget.scrollWidth > e.currentTarget.clientWidth) e.currentTarget.scrollLeft += e.deltaY; }, { passive: true });
   $('[data-pal]').onclick = palette;
   $('[data-accchip]').onclick = (e) => accPop(e.currentTarget, true);
   $('[data-hidechip]').onclick = () => toggleHide(false);
@@ -252,10 +255,11 @@ function onUpdate(st) {
   bus.emit('update', st);
   if (st.state === 'installing') return showInstalling(st.latest);
   const b = $('[data-upd]');
-  const show = { ready: `${icon('refresh', 14)}Обновить до ${st.latest}`, manual: `${icon('down', 14)}Вышла версия ${st.latest}`, available: `${icon('down', 14)}Скачать ${st.latest}`, downloading: `${icon('down', 14)}Обновление ${st.percent || 0}%` }[st.state];
+  const txt = (ic, w, v) => `${icon(ic, 14)}<span><span class="upd-w">${w} </span>${v}</span>`; // в узкой шапке остаётся только номер
+  const show = { ready: txt('refresh', 'Обновить до', st.latest), manual: txt('down', 'Вышла версия', st.latest), available: txt('down', 'Скачать', st.latest), downloading: txt('down', 'Обновление', `${st.percent || 0}%`) }[st.state];
   b.classList.toggle('hidden', !show);
   if (show) b.innerHTML = show;
-  b.dataset.tip = st.state === 'ready' ? 'Lumen перезапустится с новой версией' : st.state === 'manual' ? 'Откроется страница загрузки' : '';
+  b.dataset.tip = st.state === 'ready' ? 'Lumen перезапустится с новой версией' : st.state === 'manual' ? `Вышла версия ${st.latest}. Откроется страница загрузки` : '';
   if ((st.state === 'ready' || st.state === 'manual') && updToasted !== st.latest) {
     updToasted = st.latest;
     toast(st.state === 'ready' ? `Lumen ${st.latest} готов` : `Вышел Lumen ${st.latest}`, st.state === 'ready' ? 'Нажми — обновится за пару секунд, без установщика. Или само при выходе.' : 'Нажми, чтобы скачать', {
@@ -390,6 +394,7 @@ async function boot() {
   shell();
   initFx();
   initWatch();
+  initOverlay();
   initBell();
   initSeason();
   initClub();

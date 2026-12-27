@@ -145,6 +145,7 @@ export async function dndIncoming(c) {
   const now = CS.chats.find((x) => x.id === c.id);
   if (now && !now.unread) return;
   try {
+    bus.emit('auto-reply', c.id); // «отвечу позже» — ещё не ответ: покупатель продолжает ждать
     await S.backend.send(c.id, d.text);
     pollNow();
   } catch {}

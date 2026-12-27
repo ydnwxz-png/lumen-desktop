@@ -1,0 +1,36 @@
+<!doctype html>
+<!-- © 2026 Lumen. Все права защищены. Копирование, изменение и распространение этого кода запрещены без разрешения автора (см. LICENSE). -->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; font-src 'self'">
+<title>Lumen — оверлей</title>
+<link rel="stylesheet" href="css/overlay.css">
+</head>
+<body>
+<div id="scr">
+  <div id="shade"></div>
+  <div class="bar gl"><b>Lumen</b><span id="clk"></span><button id="cls">в игру <kbd>Esc</kbd></button></div>
+  <section class="pn gl" id="pC" style="--k:0">
+    <div class="ph">Чаты <span class="c" id="wn"></span><button data-pin aria-label="Закрепить поверх игры" title="Закрепить поверх игры"></button></div>
+    <p class="nil calm">Никто не ждёт</p>
+    <div class="two"><div class="cl" id="cl"></div>
+      <div class="cv"><div class="lt" id="lot"></div><div class="ms" id="ms"></div><div class="qk" id="qk"></div>
+        <form class="in" id="f"><input id="i" autocomplete="off" spellcheck="true"><button aria-label="Отправить"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></form>
+      </div>
+    </div>
+  </section>
+  <section class="pn gl" id="pT" style="--k:1"><div class="ph">Сегодня<button data-pin aria-label="Закрепить поверх игры" title="Закрепить поверх игры"></button></div><div class="td"><div class="n" id="sum"></div><p id="cnt"></p></div></section>
+  <section class="pn gl" id="pO" style="--k:2"><div class="ph">Заказы<button data-pin aria-label="Закрепить поверх игры" title="Закрепить поверх игры"></button></div><div class="ol" id="ol"></div></section>
+  <section class="pn gl" id="pU" style="--k:3"><div class="ph">Управление<button data-pin aria-label="Закрепить поверх игры" title="Закрепить поверх игры"></button></div>
+    <div class="cu">
+      <button class="tg" id="s-game" data-c="game" title="Каждому, кто напишет, один раз уйдёт сообщение, что ты в игре"><span>Я в игре<small>предупрежу покупателей</small></span><i class="sw"></i></button>
+      <button class="tg" id="s-dnd" data-c="dnd"><span>Не беспокоить</span><i class="sw"></i></button>
+      <button class="tg" id="s-auto" data-c="auto"><span>Автоматика</span><i class="sw"></i></button>
+      <button class="up" id="raise" data-c="raise">Поднять лоты</button>
+    </div>
+  </section>
+</div>
+<script src="js/overlay.js"></script>
+</body>
+</html>

@@ -9,6 +9,7 @@ const known = new Map();
 let first = true;
 let seen = new Set();
 let provider = () => ({ node: null, lastId: 0 });
+let over = () => null; // чат, открытый в оверлее поверх игры, — пока он открыт, следим за ним
 let timer = null;
 let running = false;
 let again = false;
@@ -75,6 +76,7 @@ export function balanceIfStale(ms = 15e3) {
 if (typeof window !== 'undefined' && window.api) window.api.app.on('app:focus', (f) => f && balanceIfStale());
 
 export const setOpenProvider = (fn) => (provider = fn);
+export const setOverlayNode = (fn) => (over = fn);
 
 export async function start() {
   stop();
@@ -126,7 +128,7 @@ async function loop() {
   running = true;
   startedAt = Date.now();
   try {
-    const { node, lastId } = provider();
+    const { node, lastId } = over() || provider();
     const r = await S.backend.poll(node, lastId);
     if (my !== gen) return;
     // список не изменился — разбирать и перерисовывать нечего (первый опрос после старта — всегда)
@@ -147,7 +149,7 @@ async function loop() {
   if (my !== gen) return;
   const base = Math.max(2, +S.settings.pollInterval || 3) * 1000;
   if (CS.status === 'ok' && !CS.error && slow) slow--;
-  const wait = again ? 50 : CS.status === 'err' ? Math.min(30000, base * 3) : (reallyFocused() ? base : base * 1.6) * (1 + slow);
+  const wait = again ? 50 : CS.status === 'err' ? Math.min(30000, base * 3) : (reallyFocused() || over() ? base : base * 1.6) * (1 + slow);
   again = false;
   clearTimeout(timer);
   timer = setTimeout(loop, wait);

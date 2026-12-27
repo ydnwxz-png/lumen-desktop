@@ -5,6 +5,7 @@ import { icon } from '../core/icons.js';
 import { S, bus, meta, setMeta, saveTemplates } from '../core/state.js';
 import { CS, setOpenProvider, pollNow, reallyFocused } from '../features/poller.js';
 import { fill } from '../features/templates.js';
+import { waitSince, waitText, waitHot } from '../features/overlay.js';
 import { peerNick, NICK_STYLES, TAG_COLORS } from '../features/nicks.js';
 import { menu, menuAt, err, ok, lightbox, toast, promptBox, modal } from '../ui/kit.js';
 import { openOrder } from './order.js';
@@ -94,6 +95,8 @@ export function mountChats(container) {
   });
   bus.on('messages', (node, list) => node === V.open && V.page && innerEl?.isConnected && onMessages(list));
   bus.on('open-chat', (node) => openChat(node));
+  bus.on('waits', () => renderList());
+  setInterval(() => S.view === 'chats' && !document.hidden && renderList(), 30e3); // время ожидания идёт
   bus.on('templates', () => V.page && renderTplBar());
   bus.on('later', () => V.page && renderLater());
   bus.on('settings', () => V.page && renderTplBar());
@@ -147,6 +150,13 @@ function renderSkeleton() {
   listEl.innerHTML = Array.from({ length: 9 }, (_, i) => `<div class="ci-skel" style="opacity:${1 - i * 0.09}"><div class="skel" style="width:46px;height:46px;border-radius:50%"></div><div class="grow col" style="gap:7px"><div class="skel" style="height:12px;width:${50 + ((i * 17) % 35)}%"></div><div class="skel" style="height:10px;width:${70 + ((i * 11) % 25)}%"></div></div></div>`).join('');
 }
 
+/** Сколько покупатель ждёт ответа; после 10 минут — красным. */
+function waitChip(id) {
+  const s = waitSince(id);
+  const t = waitText(s);
+  return t ? `<span class="ci-wait ${waitHot(s) ? 'hot' : ''}" data-tip="Ждёт ответа">${t}</span>` : '';
+}
+
 function itemHtml(c) {
   const m = meta(c.id);
   const dot = m.tag ? `<span class="ci-tagdot" style="background:${TAG_COLORS[m.tag] || m.tag}"></span>` : '';
@@ -155,7 +165,7 @@ function itemHtml(c) {
     <div class="ci-main">
       <div class="ci-top">${dot}${peerNick(c.id, c.name, 'ci-name', uid)}<span class="ci-time">${esc(fpTime(c.time))}</span></div>
       <div class="ci-bot"><span class="ci-prev">${esc(c.preview.replace(/╭─\s*⤸[\s\S]*?╰\s?/, '↩ ') || 'Изображение')}</span>
-        <span class="ci-flags">${m.muted ? icon('bellOff', 14) : ''}${m.pinned ? icon('pin', 14) : ''}${c.unread ? '<span class="udot"></span>' : ''}</span></div>
+        <span class="ci-flags">${waitChip(c.id)}${m.muted ? icon('bellOff', 14) : ''}${m.pinned ? icon('pin', 14) : ''}${c.unread ? '<span class="udot"></span>' : ''}</span></div>
     </div>`;
 }
 
@@ -178,7 +188,7 @@ function renderList(fromFolder) {
   flip(listEl, () => {
     list.forEach((c, i) => {
       let e = items.get(c.id);
-      const sig = JSON.stringify([c.name, c.preview, c.time, c.unread, c.avatar, meta(c.id)]);
+      const sig = JSON.stringify([c.name, c.preview, c.time, c.unread, c.avatar, meta(c.id), waitChip(c.id)]);
       if (!e) {
         e = el(`<div class="ci" data-node="${esc(c.id)}"></div>`);
         e.onclick = () => openChat(c.id);
