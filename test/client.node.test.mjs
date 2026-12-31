@@ -30,6 +30,8 @@ globalThis.window = {}; window.api = { fp: {
     if (/offer=(881|882|883)$/.test(o.url)) return { status: 200, text: `<form class="form-offer-editor"><input type="hidden" name="offer_id" value="${o.url.slice(-3)}"><div class="form-group lot-field"><label class="control-label">Способ</label><div class="lot-field-radio-box"><button type="button" class="btn" value="С заходом">С заходом</button><button type="button" class="btn${o.url.endsWith('881') ? ' active' : ''}" value="Без захода">Без захода</button></div><input type="hidden" name="fields[method]" value=""></div><input name="price" value="10"></form>` };
     if (o.url === '/lots/3100/') return { status: 200, text: '<a class="tc-item" href="https://funpay.com/lots/offer?id=882" data-f-method="с заходом"><div class="tc-price" data-s="5">5</div></a>' };
     if (o.url === '/lots/offerSave' && o.form.some(([k, v]) => k === 'fields[method]' && !v)) return { status: 200, text: JSON.stringify({ error: 'Заполните все поля', errors: [['fields[method]', 'Заполните поле']] }) };
+    if (/offer=885$/.test(o.url)) return { status: 200, text: '<form class="form-offer-editor"><input type="hidden" name="offer_id" value="885"><div class="form-group"><label class="control-label">Описание</label><textarea name="fields[desc][en]">Hi</textarea></div><input name="price" value="10"></form>' };
+    if (o.url === '/lots/offerSave' && o.form.some(([k, v]) => k === 'offer_id' && v === '885')) return { status: 200, text: JSON.stringify({ error: 'Заполните все поля', errors: [['fields[desc][en]', 'Слишком длинный текст']] }) };
     // разовый сбой: первые ответы «Заполните», после повторного открытия формы всё проходит
     if (/offer=884$/.test(o.url)) { flaky++; return { status: 200, text: '<form class="form-offer-editor"><input type="hidden" name="offer_id" value="884"><input name="price" value="10"></form>' }; }
     if (o.url === '/lots/offerSave' && flaky === 1 && o.form.some(([k, v]) => k === 'offer_id' && v === '884')) return { status: 200, text: JSON.stringify({ error: 1, msg: 'Заполните все поля' }) };
@@ -87,6 +89,8 @@ eq(save.find(([k]) => k === 'price')[1], '99', 'lot price');
   eq([val('fields[method]'), val('price')], ['С заходом', '71'], 'цена: вариант узнали по этому же лоту на странице раздела');
   let x = null; try { await c.lotSetPrice({ id: '883', node: '3100' }, 72); } catch (z) { x = z; }
   eq([x?.fill, x?.message, /fields\[method\]=пусто/.test(x?.diag)], [true, 'FunPay просит заполнить: «Способ». Открой лот на FunPay, заполни и сохрани один раз.', true], 'цена: вариант неизвестен — не выдумываем, называем поле');
+  x = null; try { await c.lotSetPrice({ id: '885', node: '3300' }, 72); } catch (z) { x = z; }
+  eq(x?.message, 'FunPay не принял поле «Описание (на английском)» (Слишком длинный текст), хотя оно заполнено. Открой лот на FunPay, поправь это поле и сохрани.', 'цена: поле заполнено, но не принято — говорим причину');
   const n0 = calls.filter((z) => z[1]?.url === '/lots/offerSave').length;
   await c.lotSetPrice({ id: '884', node: '3200' }, 73);
   eq([val('price'), calls.filter((z) => z[1]?.url === '/lots/offerSave').length - n0], ['73', 2], 'цена: разовый сбой — открыли форму заново и сохранили');

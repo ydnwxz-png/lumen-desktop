@@ -101,6 +101,22 @@ eq(richText('<b> https://funpay.com/x #ABCD1234').includes('&lt;b&gt;'), true, '
 eq(!!parseFpDate('вчера, 10:00') && !!parseFpDate('12.03.25, 10:00') && !!parseFpDate('16:24'), true, 'dates parse');
 
 
+{
+  // описание лота не должно меняться от того, что меняют цену: ' " & < > остаются как есть, сколько бы раз лот ни сохранили
+  const esc = (x) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+  const page = (en, sec) => `<form class="form-offer-editor"><input type="hidden" name="node_id" value="1"><textarea name="fields[desc][en]">\n${esc(en)}</textarea><textarea name="secrets">${esc(sec)}</textarea></form>`;
+  const get = (f, k) => f.find((x) => x[0] === k)[1];
+  const src = `Don't worry, it's "legal" & safe <3\nSecond line 🔥 https://a.b/?x=1&copy=2`;
+  const pass = `log:p&s"s'<w>`;
+  let en = src, sec = pass;
+  for (let i = 0; i < 5; i++) { const f = P.parseOfferForm(page(en, sec)); en = get(f, 'fields[desc][en]'); sec = get(f, 'secrets'); }
+  eq([en, sec], [src, pass], 'описание и товары автовыдачи не меняются после 5 сохранений');
+  const f2 = P.offerEditorPairs(P.parseOfferEditor(page(src, pass)).ctrls);
+  eq([get(f2, 'fields[desc][en]'), get(f2, 'secrets')], [src, pass], 'то же самое через редактор лота');
+  eq(get(P.parseOfferForm(page(`Don&amp;amp;#039;t &amp;quot;x&quot; &amp;amp; y`, 'a&amp;b')), 'fields[desc][en]'), `Don't "x" & y`, 'уже испорченное описание чинится');
+  eq(get(P.parseOfferForm(page('x', 'a&amp;b')), 'secrets'), 'a&amp;b', 'товары автовыдачи не правим');
+}
+
 const bad = out.filter((x) => x.startsWith('FAIL'));
 if (bad.length) {
   console.error(bad.join('\n'));

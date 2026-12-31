@@ -18,6 +18,22 @@ export function absUrl(u) {
 }
 
 const txt = (e) => (e ? e.textContent.trim() : '');
+
+/** Текст поля <textarea> как в браузере. linkedom отдаёт его нерасшифрованным (&#039; вместо '), и при каждом сохранении лота
+    такие значки накручивались в описании: ' → &#039; → &amp;#039; → … */
+let rawArea = null;
+const areaText = (e) => {
+  rawArea ??= doc('<html><body><textarea>&amp;</textarea></body></html>').querySelector('textarea').textContent !== '&';
+  let v = e.textContent;
+  if (rawArea) {
+    v = v.replace(/^\r?\n/, '');
+    if (v.includes('&')) v = v.split(/(\r?\n)/).map((l) => (l.includes('&') ? doc(`<html><body><i title="${l.replace(/"/g, '&quot;')}"></i></body></html>`).querySelector('i').getAttribute('title') : l)).join('');
+  }
+  // чиним тексты, которые уже испортили прошлые версии. Товары автовыдачи не трогаем: там могут быть любые символы
+  return /^fields\[/.test(e.getAttribute('name') || '') ? unmangle(v) : v;
+};
+const ENT = { '#039': "'", '#39': "'", quot: '"', lt: '<', gt: '>', amp: '&' };
+export const unmangle = (s) => String(s).replace(/&(?:amp;)*(#0?39|quot|lt|gt|amp);/g, (_, k) => ENT[k]);
 const squash = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 // Продавцы забивают названия «пустыми» символами (ㅤ, ⠀ и т.п.) — превращаем их в обычный пробел.
 export const cleanText = (s) =>
@@ -424,7 +440,7 @@ export function parseOfferForm(html, opts = {}) {
     const tag = e.tagName.toLowerCase();
     let v;
     let plain = tag !== 'input'; // обычное поле ввода (не скрытое служебное и не галочка)
-    if (tag === 'textarea') v = e.textContent;
+    if (tag === 'textarea') v = areaText(e);
     else if (tag === 'select') {
       const opts = [...e.querySelectorAll('option')];
       const o = opts.find((x) => x.hasAttribute('selected')) || opts[0];
@@ -515,7 +531,7 @@ export function parseOfferEditor(html) {
     label = label.replace(/\s*\*\s*$/, '') || FIELD_NAMES[base] || FIELD_NAMES[name] || name;
     const help = squash(txt(g?.querySelector('.help-block, .form-text')));
     const c = { name, base, lang: m ? m[2] : '', kind: ty === 'hidden' ? 'hidden' : ty === 'checkbox' || ty === 'radio' ? ty : tag === 'select' ? 'select' : tag === 'textarea' ? 'textarea' : 'text', label, help, sys: SYS_FIELDS.has(name), hidden: ty === 'hidden' || isHiddenEl(e, form), disabled: e.hasAttribute('disabled') };
-    if (tag === 'textarea') c.value = e.textContent;
+    if (tag === 'textarea') c.value = areaText(e);
     else if (tag === 'select') {
       c.options = [...e.querySelectorAll('option')].map((o) => ({ value: o.getAttribute('value') ?? o.textContent, text: squash(o.textContent) || squash(o.getAttribute('data-content') || '').replace(/<[^>]+>/g, '') }));
       const o = [...e.querySelectorAll('option')].find((x) => x.hasAttribute('selected'));

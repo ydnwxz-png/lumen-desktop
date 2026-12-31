@@ -406,8 +406,12 @@ export function createAccount(transport, { accId = '' } = {}) {
       const state = P.repairOfferForm(html, { names: [...named.keys()], own })?.state || [];
       const label = (n) => state.find((x) => x.name === n || x.name.startsWith(n + '['))?.label || n;
       const list = named.size ? [...named.keys()].map(label) : state.filter((x) => x.empty && !x.hidden && !/^fields\[payment_msg\]/.test(x.name)).map((x) => x.label);
+      // поле заполнено, но FunPay его не принял — так и пишем, вместе с тем, что ответил FunPay
+      const refused = [...named].map(([k, t]) => ({ k, t, s: state.find((x) => x.name === k) })).filter((x) => x.s && !x.s.empty);
       const e = new Error(
-        list.length
+        refused.length
+          ? `FunPay не принял поле ${refused.map((x) => `«${x.s.label}»${x.t && !/^заполните/i.test(x.t) ? ` (${x.t})` : ''}`).join(', ')}, хотя оно заполнено. Открой лот на FunPay, поправь это поле и сохрани.`
+          : list.length
           ? `FunPay просит заполнить: ${[...new Set(list)].map((x) => `«${x}»`).join(', ')}. Открой лот на FunPay, заполни и сохрани один раз.`
           : 'FunPay не принял лот и не сказал, какое поле не так. Открой лот на FunPay и нажми «Сохранить» — увидишь, на что он ругается.',
       );
