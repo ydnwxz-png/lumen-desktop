@@ -672,7 +672,7 @@ async function toast(p) {
 const ov = makeOverlay({ root: ROOT, handle, main: () => win });
 ipcMain.on('toast:quick', (e, q) => {
   if (!toastWin || toastWin.isDestroyed() || e.sender !== toastWin.webContents) return;
-  ov.setQuick(q && { n: q.n, pick: (i) => toastWin && !toastWin.isDestroyed() && toastWin.webContents.send('toast:key', i) });
+  ov.setQuick(q && { keys: [0, 1, 2].filter((i) => q.keys?.includes(i)), pick: (i) => toastWin && !toastWin.isDestroyed() && toastWin.webContents.send('toast:key', i) });
 });
 ipcMain.on('toast:pick', (_e, p) => ov.tell({ t: 'quick', node: p.node, i: p.i, id: p.id }));
 handle('ov:done', (r) => {

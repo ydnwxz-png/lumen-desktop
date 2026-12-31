@@ -141,7 +141,7 @@ module.exports = function overlay({ root, handle, main }) {
     quick = null;
     if (!q || !cfg.on) return;
     const keys = [];
-    for (let i = 0; i < Math.min(3, q.n); i++) {
+    for (const i of q.keys) {
       const k = `Alt+${i + 1}`;
       try {
         if (globalShortcut.register(k, () => q.pick(i))) keys.push(k);
