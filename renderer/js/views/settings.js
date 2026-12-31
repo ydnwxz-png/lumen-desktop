@@ -528,11 +528,21 @@ function gameSec(w) {
   const isMac = /Mac/.test(navigator.platform);
   const quick = [0, 1, 2].map((k) => {
     const r = el(`<div class="row" style="gap:10px;width:100%"><span class="kbd" style="margin:0;flex:none">${isMac ? '⌥' : 'Alt '}${k + 1}</span></div>`);
+    const dim = (off) => (i.style.opacity = off ? 0.45 : '');
     const i = input(o.quick[k], (v) => set((s) => (s.overlay.quick = [0, 1, 2].map((x) => (x === k ? v : s.overlay.quick[x] || '')))));
     i.classList.add('grow');
-    r.append(i);
+    dim(o.quickOff?.[k]);
+    r.append(i, sw(!o.quickOff?.[k], (v) => (dim(!v), set((s) => (s.overlay.quickOff = [0, 1, 2].map((x) => (x === k ? !v : !!s.overlay.quickOff?.[x])))))));
     return r;
   });
+  const list = el('<div class="set-row col" style="gap:8px"></div>');
+  list.append(...quick);
+  list.style.display = o.quickOn ? '' : 'none';
+  const panels = el(`<div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">${[['chats', 'Чаты'], ['today', 'Сегодня'], ['orders', 'Заказы'], ['ctl', 'Управление']].map(([k, n]) => `<button class="chip-btn ${o.show[k] ? 'on' : ''}" data-p="${k}">${n}</button>`).join('')}</div>`);
+  panels.onclick = (e) => {
+    const b = e.target.closest('[data-p]');
+    if (b) set((s) => (s.overlay.show = { ...s.overlay.show, [b.dataset.p]: b.classList.toggle('on') }));
+  };
   const col = (title, sub, ...kids) => {
     const r = el(`<div class="set-row col"><div class="lbl"><b>${title}</b><span>${sub}</span></div></div>`);
     r.append(...kids);
@@ -545,11 +555,21 @@ function gameSec(w) {
         if (!(await syncOverlay())) err('Клавиша занята другой программой', 'Выбери другую ниже');
       })),
       row('Клавиша', 'Открыть и закрыть. Нажми, чтобы поменять', keyBtn),
+      row('Панели', 'Лишние можно убрать', panels),
+      row('Все аккаунты', 'Если их несколько — чаты и заказы сразу со всех', sw(o.all, (v) => set((s) => (s.overlay.all = v)))),
+      row('Тихий матч', 'В игре всплывают только заказы. Сообщения ждут в оверлее', sw(o.quiet, (v) => set((s) => (s.overlay.quiet = v)))),
       row('Закреплённые панели', 'Насколько они заметны, пока играешь', op),
       row('Посмотреть', '', openB)
     ),
     group(
-      col('Быстрые ответы', 'Когда всплыло сообщение — нажми, и ответ уйдёт сразу. Пустой не показывается', ...quick),
+      row('Быстрые ответы', 'Всплыло сообщение — нажми, и ответ уйдёт сразу', sw(o.quickOn, (v) => (set((s) => (s.overlay.quickOn = v)), (list.style.display = v ? '' : 'none')))),
+      list
+    ),
+    group(
+      row('Сколько ждёт', 'Время без ответа рядом с чатом', sw(o.wait, (v) => set((s) => (s.overlay.wait = v)))),
+      row('Кто пишет', 'Новый покупатель или сколько раз покупал', sw(o.who, (v) => set((s) => (s.overlay.who = v))))
+    ),
+    group(
       col('Режим «Я в игре»', 'Включается в самом оверлее. Каждому, кто напишет, уйдёт один раз', input(o.game, (v) => set((s) => (s.overlay.game = v))))
     )
   );

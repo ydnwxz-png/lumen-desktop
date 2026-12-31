@@ -36,8 +36,8 @@ export const DEFAULT_SETTINGS = {
   animations: true,
   season: true, // праздничное оформление (снег зимой и т.п.) — сезон решает сервер, как на сайте
   notify: { mode: 'lumen', corner: 'br', sound: true, volume: 0.55, msgSound: 'lumen', orderSound: 'coins', preview: true, whenFocused: false, orders: true, allAccounts: true },
-  // оверлей поверх игры: клавиша, быстрые ответы (Alt+1…3), текст режима «Я в игре», заметность закреплённых панелей
-  overlay: { on: true, key: 'Alt+Q', quick: ['Да, в наличии', 'Минуту, сейчас отвечу', 'Готово, проверяй'], game: 'Сейчас играю, отвечу минут через 15', op: 60 },
+  // оверлей поверх игры: клавиша, быстрые ответы (Alt+1…3), текст режима «Я в игре», заметность закреплённых панелей, что показывать
+  overlay: { on: true, key: 'Alt+Q', quick: ['Да, в наличии', 'Минуту, сейчас отвечу', 'Готово, проверяй'], quickOn: true, quickOff: [false, false, false], all: true, quiet: false, who: true, wait: true, show: { chats: true, today: true, orders: true, ctl: true }, game: 'Сейчас играю, отвечу минут через 15', op: 60 },
   pollInterval: 3,
   autoUpdate: true,
   tray: true,

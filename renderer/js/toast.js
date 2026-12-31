@@ -24,11 +24,11 @@ function keys() {
   hot?.classList.remove('hot');
   hot = t;
   hot?.classList.add('hot');
-  window.toastApi.quick(t ? { n: t.quick.length } : null);
+  window.toastApi.quick(t ? { keys: t.quick } : null);
 }
 let seq = 0;
 function pick(t, i) {
-  if (!t || t.dataset.sent || t.dataset.closing || !t.quick[i]) return;
+  if (!t || t.dataset.sent || t.dataset.closing || !t.quick?.includes(i)) return;
   t.dataset.sent = 1;
   t.dataset.id = ++seq;
   t.hold();
@@ -57,9 +57,9 @@ window.toastApi.onToast((p) => {
   }
   const img = p.avatar && !p.avatar.includes('/img/layout/avatar') ? `<img src="${esc(p.avatar)}">` : '';
   const qk = (p.quick || []).slice(0, 3);
-  t.innerHTML = `<div class="av">${p.kind === 'order' ? '₽' : esc(ini(p.name)) + img}</div><div class="tx"><div class="ti"><b>${esc(p.title)}</b>${p.who ? `<i class="${/^нов/.test(p.who) ? 'new' : ''}">${esc(p.who)}</i>` : ''}</div><div class="bd">${esc(p.body)}</div>${qk.length ? `<div class="qk">${qk.map((q, i) => `<button data-q="${i}"><kbd>${isMac ? '⌥' : 'Alt '}${i + 1}</kbd><span>${esc(q)}</span></button>`).join('')}</div>` : ''}</div><span class="bar"></span>`;
+  t.innerHTML = `<div class="av">${p.kind === 'order' ? '₽' : esc(ini(p.name)) + img}</div><div class="tx"><div class="ti"><b>${esc(p.title)}</b>${p.who ? `<i class="${/^нов/.test(p.who) ? 'new' : ''}">${esc(p.who)}</i>` : ''}</div><div class="bd">${esc(p.body)}</div>${qk.length ? `<div class="qk">${qk.map((q) => `<button data-q="${q.i}"><kbd>${isMac ? '⌥' : 'Alt '}${q.i + 1}</kbd><span>${esc(q.text)}</span></button>`).join('')}</div>` : ''}</div><span class="bar"></span>`;
   t.node = p.node;
-  t.quick = qk.length ? qk : null;
+  t.quick = qk.length ? qk.map((q) => q.i) : null;
   t.querySelector('img')?.addEventListener('error', (e) => e.target.remove());
   t.onclick = (e) => {
     const q = e.target.closest('[data-q]');

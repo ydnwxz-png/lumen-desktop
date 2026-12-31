@@ -4,6 +4,7 @@ import { ensureDOM } from '../engine/node.js';
 await ensureDOM();
 const calls = [];
 let raiseN = 0;
+let flaky = 0;
 const BM = '<a class="contact-item unread" data-id="9" data-node-msg="20" data-user-msg="10"><div class="media-user-name">bob</div><div class="contact-item-message">hi</div></a>';
 const MSG = (id) => ({ id, author: 5, html: `<div class="chat-msg-item chat-msg-with-head" id="message-${id}"><div class="media-user-name"><a class="chat-msg-author-link" href="/users/5/">bob</a><div class="chat-msg-date" title="16:00:00"></div></div><div class="chat-msg-text">m${id}</div></div>` });
 globalThis.window = {}; window.api = { fp: {
@@ -25,6 +26,13 @@ globalThis.window = {}; window.api = { fp: {
       if (!f.some(([k]) => k === 'node_ids[]')) return { status: 200, text: JSON.stringify({ modal: '<input type="checkbox" value="1004" checked><input type="checkbox" value="1006" checked>' }) };
       return { status: 200, text: JSON.stringify({ error: 1, msg: 'Подождите 2 часа.' }) };
     }
+    // вариант «С заходом / Без захода» — кнопками, само поле скрытое и пришло пустым; на странице раздела видно, что выбрано
+    if (/offer=(881|882|883)$/.test(o.url)) return { status: 200, text: `<form class="form-offer-editor"><input type="hidden" name="offer_id" value="${o.url.slice(-3)}"><div class="form-group lot-field"><label class="control-label">Способ</label><div class="lot-field-radio-box"><button type="button" class="btn" value="С заходом">С заходом</button><button type="button" class="btn${o.url.endsWith('881') ? ' active' : ''}" value="Без захода">Без захода</button></div><input type="hidden" name="fields[method]" value=""></div><input name="price" value="10"></form>` };
+    if (o.url === '/lots/3100/') return { status: 200, text: '<a class="tc-item" href="https://funpay.com/lots/offer?id=882" data-f-method="с заходом"><div class="tc-price" data-s="5">5</div></a>' };
+    if (o.url === '/lots/offerSave' && o.form.some(([k, v]) => k === 'fields[method]' && !v)) return { status: 200, text: JSON.stringify({ error: 'Заполните все поля', errors: [['fields[method]', 'Заполните поле']] }) };
+    // разовый сбой: первые ответы «Заполните», после повторного открытия формы всё проходит
+    if (/offer=884$/.test(o.url)) { flaky++; return { status: 200, text: '<form class="form-offer-editor"><input type="hidden" name="offer_id" value="884"><input name="price" value="10"></form>' }; }
+    if (o.url === '/lots/offerSave' && flaky === 1 && o.form.some(([k, v]) => k === 'offer_id' && v === '884')) return { status: 200, text: JSON.stringify({ error: 1, msg: 'Заполните все поля' }) };
     // лот с вариантами: FunPay не принимает форму, где прислано поле невыбранного варианта
     if (o.url === '/lots/offerEdit?offer=777') return { status: 200, text: '<form class="form-offer-editor"><input type="hidden" name="offer_id" value="777"><div class="form-group"><select name="fields[type]"><option value="">-</option><option value="go" selected>GO</option></select></div><div class="form-group hidden"><select name="fields[region]"><option value="">-</option><option value="eu">EU</option></select></div><input name="price" value="10"><input type="hidden" name="active" value=""><input type="checkbox" name="active" checked></form>' };
     if (o.url === '/lots/offerSave' && o.form.some(([k]) => k === 'fields[region]')) return { status: 200, text: JSON.stringify({ error: 1, msg: 'Заполните все поля' }) };
@@ -69,6 +77,19 @@ eq(save.find(([k]) => k === 'price')[1], '99', 'lot price');
   const ok = tries[tries.length - 1][1].form;
   eq([tries.length, ok.some(([k]) => k === 'fields[region]'), ok.find(([k]) => k === 'price')[1], ok.find(([k]) => k === 'fields[type]')[1]], [2, false, '55', 'go'],
     'price: «Заполните все поля» → вторая попытка без скрытых полей варианта');
+}
+{
+  const last = () => calls.filter((x) => x[1]?.url === '/lots/offerSave').pop()[1].form;
+  const val = (k) => last().find((x) => x[0] === k)?.[1];
+  await c.lotSetPrice({ id: '881', node: '3100' }, 70);
+  eq([val('fields[method]'), val('price')], ['Без захода', '70'], 'цена: пустое скрытое поле берём с нажатой кнопки варианта');
+  await c.lotSetPrice({ id: '882', node: '3100' }, 71);
+  eq([val('fields[method]'), val('price')], ['С заходом', '71'], 'цена: вариант узнали по этому же лоту на странице раздела');
+  let x = null; try { await c.lotSetPrice({ id: '883', node: '3100' }, 72); } catch (z) { x = z; }
+  eq([x?.fill, x?.message, /fields\[method\]=пусто/.test(x?.diag)], [true, 'FunPay просит заполнить: «Способ». Открой лот на FunPay, заполни и сохрани один раз.', true], 'цена: вариант неизвестен — не выдумываем, называем поле');
+  const n0 = calls.filter((z) => z[1]?.url === '/lots/offerSave').length;
+  await c.lotSetPrice({ id: '884', node: '3200' }, 73);
+  eq([val('price'), calls.filter((z) => z[1]?.url === '/lots/offerSave').length - n0], ['73', 2], 'цена: разовый сбой — открыли форму заново и сохранили');
 }
 let e = null; try { await c.refund('X'); } catch (x) { e = x.message; }
 eq(e, 'Нельзя', 'refund error surfaces');

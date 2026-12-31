@@ -57,6 +57,15 @@ const themeColors = () => {
   return { a1: cs.getPropertyValue('--a1').trim(), a2: cs.getPropertyValue('--a2').trim(), dark: document.documentElement.dataset.theme !== 'light' };
 };
 
+/** Режим «для стрима»: во всплывашке не видно, кто написал. */
+function masked(p, body) {
+  const name = p.name || p.title;
+  const h = S.settings.hide;
+  if (!h?.on || !h.buyers || p.test) return { title: p.title, body, avatar: p.avatar, name };
+  const cut = (s) => String(s || '').split(name).join('').replace(/\s+(от|из)?\s*$/, '').replace(/\s{2,}/g, ' ').trim();
+  return { title: p.title === name ? 'Новое сообщение' : cut(p.title), body: cut(body), avatar: '', name: '•' };
+}
+
 /** p: {title, body, avatar, node, kind:'msg'|'order'} */
 export function notify(p) {
   const n = S.settings.notify;
@@ -66,8 +75,11 @@ export function notify(p) {
   const log = (r) => !p.test && nlog(p.name || p.title, p.body, r);
   if (n.mode === 'off') return log('пропущено: уведомления выключены');
   const body = n.preview || p.raw ? p.body : 'Новое сообщение';
-  sound(p.kind);
   const focused = p.test ? false : reallyFocused();
+  // «Тихий матч»: поверх игры только заказы, сообщения ждут в оверлее
+  const o = S.settings.overlay;
+  if (o.on && o.quiet && window.api && !p.test && !focused && p.kind !== 'order') return log('тихий матч: ждёт в оверлее');
+  sound(p.kind);
   if (focused || !window.api) {
     // в «Чатах» и так видно новое сообщение в списке; в других разделах — всплывашка обязательно
     if (focused && !n.whenFocused && p.kind !== 'order' && S.view === 'chats') return log('ты в «Чатах» — только звук и счётчик');
@@ -80,11 +92,12 @@ export function notify(p) {
     return;
   }
   // оверлей открыт — новое сообщение уже видно в нём
-  if (!p.test && overlayOpen()) return log('видно в оверлее');
+  const pan = o.show;
+  if (!p.test && overlayOpen() && (p.kind === 'order' ? pan.orders : pan.chats)) return log('видно в оверлее');
   window.api.app.flash();
   log(n.mode === 'system' ? 'показано (Windows)' : 'показано');
   if (n.mode === 'system') window.api.app.notify({ title: p.title, body, node: p.node });
-  else window.api.app.toast({ title: p.title, body, avatar: p.avatar, name: p.name || p.title, node: p.node, kind: p.kind, corner: n.corner, theme: themeColors(), quick: p.kind === 'msg' && (p.node || p.test) ? quickFor() : [], who: p.test ? 'новый покупатель' : /^acc:/.test(p.node || '') ? '' : whoText(p.name) });
+  else window.api.app.toast({ ...masked(p, body), node: p.node, kind: p.kind, corner: n.corner, theme: themeColors(), quick: p.kind === 'msg' && (p.node || p.test) ? quickFor() : [], who: !S.settings.overlay.who ? '' : p.test ? 'новый покупатель' : /^acc:/.test(p.node || '') ? '' : whoText(p.name) });
 }
 
 let lastBadge = -1;

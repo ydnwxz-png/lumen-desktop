@@ -14,6 +14,7 @@ export function createAccount(transport, { accId = '' } = {}) {
     return ctxs.get(node);
   };
   let me = null;
+  const goodForm = new Map(); // раздел → какой способ отправки формы лота там сработал
   let lastBm = null; // { tag, list } — последний разобранный список чатов окна
 
   const get = (url, xhr = false) => api.fp.req(accId, { url, xhr });
@@ -26,7 +27,11 @@ export function createAccount(transport, { accId = '' } = {}) {
       v = JSON.parse(r.text);
     } catch {}
     const err = v.error === true || (typeof v.error === 'number' && v.error !== 0) || (typeof v.error === 'string' && v.error && v.error !== '0');
-    if (err) throw new Error(v.msg || (typeof v.error === 'string' ? v.error : 'FunPay не выполнил действие'));
+    if (err) {
+      const e = new Error(v.msg || (typeof v.error === 'string' ? v.error : 'FunPay не выполнил действие'));
+      e.fields = P.offerErrors(v); // какие поля формы FunPay назвал неверными
+      throw e;
+    }
     return v;
   }
   const runner = (objects, request = false) => api.fp.runner(accId, JSON.stringify(objects), request === false ? 'false' : JSON.stringify(request));
@@ -279,7 +284,8 @@ export function createAccount(transport, { accId = '' } = {}) {
     },
     async lotSave(form) {
       const v = await postJson('/lots/offerSave', form.filter(([k]) => k !== 'csrf_token'));
-      if (v.errors?.length) throw new Error(v.errors.map((e) => (Array.isArray(e) ? e.join(': ') : e)).join('; '));
+      const bad = P.offerErrors(v);
+      if (bad.length) throw Object.assign(new Error([...new Set(bad.map(([k, t]) => t || k))].join('; ')), { fields: bad });
       return v;
     },
     /** Пустая форма нового лота в разделе node: { form: [[k,v]], selects: [...] } */
@@ -335,38 +341,81 @@ export function createAccount(transport, { accId = '' } = {}) {
       if (!x) throw new Error('Не нашёл курс вывода в USDT TRC20 на странице баланса');
       return x;
     },
-    /** Форма лота тремя способами — если FunPay ответит «Заполните все поля», пробуем следующий:
-        1) как раньше (из двух одинаковых полей — видимое); 2) без полей из скрытых блоков (невыбранные варианты лота);
-        3) ровно как браузер, все поля по порядку. Неудачное сохранение лот не меняет. */
+    /** Форма лота несколькими способами — если FunPay ответит «Заполните все поля», пробуем следующий:
+        base — из двух одинаковых полей видимое; lean — без полей из скрытых блоков (невыбранные варианты лота);
+        raw — ровно как браузер, все поля по порядку. Неудачное сохранение лот не меняет. */
     async lotFormVariants(lot) {
       const r = await get(`/lots/offerEdit?offer=${lot.id}`);
-      const add = (f) => {
-        if (f && !f.some(([k]) => k === 'node_id')) f.push(['node_id', lot.node]);
-        return f;
-      };
-      const base = add(P.parseOfferForm(r.text));
+      if (r.status >= 400) throw Object.assign(new Error(`Форма лота не открылась (HTTP ${r.status})`), { code: r.status });
+      const html = r.text;
+      const base = P.parseOfferForm(html);
       if (!base) throw new Error('Форма лота не открылась');
-      const out = [base];
-      const lean = add(P.parseOfferForm(r.text, { skipHidden: true }));
-      const ed = P.parseOfferEditor(r.text);
-      const raw = ed ? add(P.offerEditorPairs(ed.ctrls)) : null;
-      const seen = new Set([JSON.stringify(base)]);
-      for (const f of [lean, raw]) if (f && !seen.has(JSON.stringify(f))) { seen.add(JSON.stringify(f)); out.push(f); }
-      return out;
+      const ed = P.parseOfferEditor(html);
+      return { html, list: [['base', base], ['lean', P.parseOfferForm(html, { skipHidden: true })], ['raw', ed && P.offerEditorPairs(ed.ctrls)]].filter(([, f]) => f) };
     },
-    /** Сохранить лот, поменяв в форме что нужно (change(f) правит пары на месте). */
+    /** Сохранить лот, поменяв в форме что нужно (change(f) правит пары на месте).
+        «Заполните все поля» при заполненном лоте: пробуем все способы, потом дополняем форму тем, что у лота уже выбрано,
+        потом открываем форму заново и повторяем. Не вышло — говорим, какое поле назвал FunPay. */
     async lotSaveVariants(lot, change) {
+      const node = String(lot.node || '');
       let err;
-      for (const f of await this.lotFormVariants(lot)) {
+      let html = '';
+      const named = new Map();
+      const tried = new Set();
+      const send = async (kind, f) => {
+        if (!f.some(([k]) => k === 'node_id')) f.push(['node_id', node]);
+        const key = JSON.stringify(f);
+        if (tried.has(key)) return null;
+        tried.add(key);
         change(f);
         try {
-          return await this.lotSave(f);
+          const v = await this.lotSave(f);
+          if (node) goodForm.set(node, kind); // в этом разделе сработало так — в следующий раз начнём с этого
+          return { v };
         } catch (e) {
-          err = e;
           if (!/заполните/i.test(e.message)) throw e;
+          err = e;
+          for (const [k, t] of e.fields || []) if (k) named.set(k, t);
+          return null;
         }
+      };
+      let own = null;
+      for (let round = 0; round < 2; round++) {
+        if (round) {
+          await new Promise((r) => setTimeout(r, 2500));
+          tried.clear();
+        }
+        const fv = await this.lotFormVariants(lot);
+        html = fv.html;
+        const first = goodForm.get(node);
+        const list = [...fv.list].sort((x, y) => (y[0] === first) - (x[0] === first));
+        for (const [kind, f] of round ? list.slice(0, 1) : list) {
+          const r = await send(kind, f);
+          if (r) return r.v;
+        }
+        if (!own) {
+          own = {};
+          try {
+            if (node) own = (await this.catOffers(node, false)).rows.find((x) => String(x.id) === String(lot.id))?.f || {};
+          } catch {}
+        }
+        const fix = P.repairOfferForm(html, { names: [...named.keys()], own });
+        const r = fix && (await send('fix', fix.pairs));
+        if (r) return r.v;
       }
-      throw err;
+      const state = P.repairOfferForm(html, { names: [...named.keys()], own })?.state || [];
+      const label = (n) => state.find((x) => x.name === n || x.name.startsWith(n + '['))?.label || n;
+      const list = named.size ? [...named.keys()].map(label) : state.filter((x) => x.empty && !x.hidden && !/^fields\[payment_msg\]/.test(x.name)).map((x) => x.label);
+      const e = new Error(
+        list.length
+          ? `FunPay просит заполнить: ${[...new Set(list)].map((x) => `«${x}»`).join(', ')}. Открой лот на FunPay, заполни и сохрани один раз.`
+          : 'FunPay не принял лот и не сказал, какое поле не так. Открой лот на FunPay и нажми «Сохранить» — увидишь, на что он ругается.',
+      );
+      e.fill = true;
+      e.fields = err?.fields || [];
+      // для журнала: только названия полей, без значений
+      e.diag = `FunPay: ${err?.message || ''} [${[...named.keys()].join(', ') || 'поле не названо'}]; форма: ${state.map((x) => x.name + (x.empty ? '=пусто' : '=ок') + (x.hidden ? ',скрыто' : '') + (x.off ? ',выкл' : '')).join(' ')}`;
+      throw e;
     },
     async lotSetActive(lot, on) {
       return this.lotSaveVariants(lot, (f) => {
@@ -394,7 +443,14 @@ export function createAccount(transport, { accId = '' } = {}) {
       const act = ctrls.find((c) => c.name === 'active' && c.kind === 'checkbox');
       const am = ctrls.find((c) => c.name === 'amount');
       if (act?.checked && am && (!am.value || am.value === '0')) am.value = '1';
-      return this.lotSave(P.offerEditorPairs(ctrls));
+      try {
+        return await this.lotSave(P.offerEditorPairs(ctrls));
+      } catch (e) {
+        // FunPay назвал поля — показываем их так, как они подписаны в редакторе
+        const names = [...new Set((e.fields || []).map(([k]) => ctrls.find((c) => c.name === k || c.base === k)).filter(Boolean).map((c) => `«${c.label}»${c.lang === 'en' ? ' (на английском)' : ''}`))];
+        if (names.length) e.message += ` Проверь: ${names.join(', ')}`;
+        throw e;
+      }
     },
     /** Калькулятор FunPay: сколько заплатит покупатель при каждом способе оплаты.
         → [{ name, unit, k }] — k = цена покупателя / твоя цена */
@@ -416,30 +472,11 @@ export function createAccount(transport, { accId = '' } = {}) {
       return P.parseCatOffers(r.text);
     },
     async lotSetPrice(lot, price) {
-      try {
-        return await this.lotSaveVariants(lot, (f) => {
-          const p = f.find(([k]) => k === 'price');
-          if (!p) throw new Error('У лота нет поля цены');
-          p[1] = String(price);
-        });
-      } catch (e) {
-        if (!/заполните/i.test(e.message)) throw e;
-        // подскажем, какое поле пустое: обычно FunPay добавил в раздел новое обязательное поле
-        let empty = [];
-        try {
-          const ed = await this.lotEditor(lot);
-          empty = ed.ctrls
-            .filter((c) => !c.sys && !c.hidden && !c.disabled && ['text', 'textarea', 'select'].includes(c.kind) && !String(c.value ?? '').trim())
-            .filter((c) => c.lang !== 'en' && !['secrets', 'fields[payment_msg]'].includes(c.base))
-            .map((c) => c.label);
-        } catch {}
-        throw new Error(
-          e.message +
-            (empty.length
-              ? ` Пустое поле в лоте: ${[...new Set(empty)].join(', ')}. Открой лот на FunPay, заполни и сохрани один раз.`
-              : ' Открой лот на FunPay → «Редактировать» → «Сохранить»: FunPay покажет, какое поле не заполнено.'),
-        );
-      }
+      return this.lotSaveVariants(lot, (f) => {
+        const p = f.find(([k]) => k === 'price');
+        if (!p) throw new Error('У лота нет поля цены');
+        p[1] = String(price);
+      });
     },
     openBrowser: (url) => api.app.browser(accId, url),
     me: () => me,

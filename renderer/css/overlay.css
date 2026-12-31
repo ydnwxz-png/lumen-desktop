@@ -85,6 +85,49 @@ kbd { font: 600 11.5px Inter, sans-serif; background: rgba(255,255,255,.12); bor
 .in input::placeholder { color: var(--text-3); }
 .in button { width: 40px; height: 40px; border-radius: 50%; background: var(--grad); color: var(--on); display: grid; place-items: center; }
 
+/* настройки оверлея */
+#gear { width: 30px; height: 30px; margin-right: -8px; border-radius: 50%; display: grid; place-items: center; color: var(--text-2); }
+#gear:hover { background: rgba(255,255,255,.1); }
+#gear.on { background: rgba(255,255,255,.14); color: var(--a1); }
+#pS { --op: 1; position: absolute; left: 50%; top: 74px; width: 360px; margin-left: -180px; max-height: calc(100vh - 94px); overflow-y: auto; scrollbar-width: none; border-radius: 20px; padding: 14px 8px 10px; z-index: 99999; animation: dn .3s var(--spring); }
+#pS h3 { font: 500 13px Inter, sans-serif; color: var(--text-3); padding: 0 8px 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 8px; }
+.chips button { padding: 6px 11px; border-radius: 99px; font-size: 12.5px; font-weight: 500; background: rgba(255,255,255,.06); color: var(--text-3); }
+.chips button:hover { background: rgba(255,255,255,.12); }
+.chips .on { background: rgba(var(--a-rgb), .2); color: var(--text); }
+#pS .tg { min-height: 38px; }
+#pS label input { width: 120px; margin-left: auto; accent-color: var(--a1); }
+.q { display: flex; align-items: center; gap: 8px; padding: 0 8px 6px; }
+.q kbd { flex: none; min-width: 42px; text-align: center; }
+.q input { flex: 1; min-width: 0; height: 34px; border-radius: 11px; padding: 0 11px; background: rgba(255,255,255,.07); font-size: 13px; outline: 0; border: 1px solid transparent; user-select: text; }
+.q input:focus { border-color: rgba(var(--a-rgb), .55); }
+.q button { flex: none; } .q .sw { display: block; }
+.q.off kbd, .q.off input { opacity: .4; }
+.rst { display: block; padding: 8px; font-size: 13px; color: var(--text-3); }
+.rst:hover { color: var(--text); }
+
+#pS .tg span { padding-right: 12px; }
+.more { width: 100%; }
+.more::after { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 0 2px 7px; border: solid currentColor; border-width: 0 1.8px 1.8px 0; transform: rotate(45deg); transition: transform .2s; }
+.more.on::after { transform: translateY(3px) rotate(-135deg); }
+.ac { font-style: normal; font-weight: 500; color: var(--text-2); }
+.lt .ac { white-space: nowrap; }
+/* первое открытие */
+#hi { --op: 1; position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: 400px; padding: 24px 24px 22px; z-index: 100000; border-radius: 24px; animation: up .45s var(--spring); }
+#hi h2 { font: 600 21px/1.25 Inter, sans-serif; letter-spacing: -.02em; margin-bottom: 16px; }
+#hi p { display: flex; gap: 13px; align-items: center; margin-bottom: 13px; color: var(--text-2); font-size: 14.5px; }
+#hi p i { flex: none; width: 38px; height: 38px; border-radius: 12px; background: rgba(255,255,255,.08); color: var(--a1); display: grid; place-items: center; }
+.pinic::after { content: ''; width: 19px; height: 19px; background: currentColor; -webkit-mask: center / 19px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 3h6l-1 7 4 4H6l4-4zM12 14v7'/%3E%3C/svg%3E"); }
+#hiok { width: 100%; height: 42px; margin-top: 7px; border-radius: 99px; background: var(--grad); color: var(--on); font-weight: 600; text-align: center; }
+.hello .pn, .hello #pS { filter: brightness(.35); pointer-events: none; }
+#scr:not(.open) #hi { display: none; }
+#scr:not(.open).hello .pn { filter: none; }
+
+/* режим «для стрима» */
+[data-hide~='buyers'] :is(.ac, .m.sys, .cl u, .cl .av, .ol b, .ol .av) { filter: blur(6px); }
+[data-hide~='balance'] :is(#sum, .ol em) { filter: blur(8px); }
+[data-hide~='lots'] :is(.lt span, .ol small) { filter: blur(6px); }
+
 /* закреплённые «Чаты» в игре: только кто ждёт и сколько */
 .calm { display: none; }
 #scr:not(.open) #pC { width: 240px; height: auto; }

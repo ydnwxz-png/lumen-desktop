@@ -5,7 +5,7 @@ import { icon } from '../core/icons.js';
 import { S, bus, meta, setMeta, saveTemplates } from '../core/state.js';
 import { CS, setOpenProvider, pollNow, reallyFocused } from '../features/poller.js';
 import { fill } from '../features/templates.js';
-import { waitSince, waitText, waitHot } from '../features/overlay.js';
+import { waitSince, waitText, waitHot, waitDrop } from '../features/overlay.js';
 import { peerNick, NICK_STYLES, TAG_COLORS } from '../features/nicks.js';
 import { menu, menuAt, err, ok, lightbox, toast, promptBox, modal } from '../ui/kit.js';
 import { openOrder } from './order.js';
@@ -152,9 +152,9 @@ function renderSkeleton() {
 
 /** Сколько покупатель ждёт ответа; после 10 минут — красным. */
 function waitChip(id) {
-  const s = waitSince(id);
+  const s = S.settings.overlay.wait ? waitSince(id) : 0;
   const t = waitText(s);
-  return t ? `<span class="ci-wait ${waitHot(s) ? 'hot' : ''}" data-tip="Ждёт ответа">${t}</span>` : '';
+  return t ? `<span class="ci-wait ${waitHot(s) ? 'hot' : ''}" data-tip="Нажми, если отвечать не надо">${t}</span>` : '';
 }
 
 function itemHtml(c) {
@@ -191,7 +191,7 @@ function renderList(fromFolder) {
       const sig = JSON.stringify([c.name, c.preview, c.time, c.unread, c.avatar, meta(c.id), waitChip(c.id)]);
       if (!e) {
         e = el(`<div class="ci" data-node="${esc(c.id)}"></div>`);
-        e.onclick = () => openChat(c.id);
+        e.onclick = (ev) => (ev.target.closest('.ci-wait') ? waitDrop(c.id) : openChat(c.id));
         e.oncontextmenu = (ev) => {
           ev.preventDefault();
           chatMenu(ev.clientX, ev.clientY, c.id);

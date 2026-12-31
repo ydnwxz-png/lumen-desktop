@@ -51,7 +51,7 @@ export function openOn(accId, node) {
 async function tick() {
   clearTimeout(timer);
   timer = setTimeout(tick, EVERY);
-  if (busy || S.demo || !S.me || S.settings.notify?.allAccounts === false) return;
+  if (busy || S.demo || !S.me || (S.settings.notify?.allAccounts === false && !(S.settings.overlay.on && S.settings.overlay.all))) return;
   busy = true;
   try {
     const list = (await accountsList()).filter((a) => a.id !== S.accId);
@@ -103,8 +103,10 @@ async function checkAccount(a) {
     out.push({ c, order });
   }
   known.set(a.id, { at: Date.now(), map });
-  if (!out.length) return;
   const who = me?.username || a.username || 'другой аккаунт';
+  // оверлей показывает чаты всех аккаунтов
+  bus.emit('acc-chats', { id: a.id, who, client, me, chats, news: out.map((x) => x.c) });
+  if (!out.length || S.settings.notify?.allAccounts === false) return;
   if (out.length > PACK) {
     // пачка — одно уведомление, а не десять подряд
     const names = [...new Set(out.map((x) => x.c.name))];

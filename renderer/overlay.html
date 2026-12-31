@@ -10,7 +10,7 @@
 <body>
 <div id="scr">
   <div id="shade"></div>
-  <div class="bar gl"><b>Lumen</b><span id="clk"></span><button id="cls">в игру <kbd>Esc</kbd></button></div>
+  <div class="bar gl"><b>Lumen</b><span id="clk"></span><button id="gear" aria-label="Настроить" title="Настроить"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button><button id="cls">в игру <kbd>Esc</kbd></button></div>
   <section class="pn gl" id="pC" style="--k:0">
     <div class="ph">Чаты <span class="c" id="wn"></span><button data-pin aria-label="Закрепить поверх игры" title="Закрепить поверх игры"></button></div>
     <p class="nil calm">Никто не ждёт</p>
@@ -29,6 +29,33 @@
       <button class="tg" id="s-auto" data-c="auto"><span>Автоматика</span><i class="sw"></i></button>
       <button class="up" id="raise" data-c="raise">Поднять лоты</button>
     </div>
+  </section>
+  <section class="gl" id="pS" hidden>
+    <h3>Что показывать</h3>
+    <div class="chips"><button data-t="show.chats">Чаты</button><button data-t="show.today">Сегодня</button><button data-t="show.orders">Заказы</button><button data-t="show.ctl">Управление</button></div>
+    <button class="tg" data-t="all" id="t-all"><span>Все аккаунты<small>чаты и заказы сразу со всех</small></span><i class="sw"></i></button>
+    <button class="tg" data-t="quiet"><span>Тихий матч<small>в игре всплывают только заказы, сообщения ждут здесь</small></span><i class="sw"></i></button>
+    <button class="tg" data-t="quickOn"><span>Быстрые ответы<small>всплыло сообщение: нажал клавишу, ответ ушёл</small></span><i class="sw"></i></button>
+    <div id="qs">
+      <div class="q"><kbd></kbd><input data-qt="0" maxlength="300"><button data-t="quickOff.0" aria-label="Включить ответ"><i class="sw"></i></button></div>
+      <div class="q"><kbd></kbd><input data-qt="1" maxlength="300"><button data-t="quickOff.1" aria-label="Включить ответ"><i class="sw"></i></button></div>
+      <div class="q"><kbd></kbd><input data-qt="2" maxlength="300"><button data-t="quickOff.2" aria-label="Включить ответ"><i class="sw"></i></button></div>
+    </div>
+    <button class="rst more" id="more">Ещё</button>
+    <div id="mr" hidden>
+      <button class="tg" data-t="wait"><span>Сколько ждёт<small>время без ответа рядом с ником</small></span><i class="sw"></i></button>
+      <button class="tg" data-t="who"><span>Кто пишет<small>новый покупатель или уже брал</small></span><i class="sw"></i></button>
+      <button class="tg" data-t="stream"><span>Скрыть ники и суммы<small>для стрима</small></span><i class="sw"></i></button>
+      <label class="tg"><span>Заметность в игре<small>для закреплённых панелей</small></span><input type="range" id="op" min="20" max="100" step="5"></label>
+      <button class="rst" id="rst">Вернуть панели на места</button>
+    </div>
+  </section>
+  <section class="gl" id="hi" hidden>
+    <h2>Это Lumen поверх игры</h2>
+    <p><i><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4 20l1.9-5A7.5 7.5 0 1 1 20 11.5z"/></svg></i><span>Отвечай покупателям прямо здесь. <kbd>Esc</kbd> вернёт в игру.</span></p>
+    <p><i class="pinic"></i><span>Панель можно перетащить за название. Булавка оставит её на экране во время игры.</span></p>
+    <p><i><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></i><span>Лишнее убирается этой кнопкой наверху.</span></p>
+    <button id="hiok">Понятно</button>
   </section>
 </div>
 <script src="js/overlay.js"></script>

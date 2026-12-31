@@ -552,6 +552,62 @@ export function offerEditorPairs(ctrls) {
   return out;
 }
 
+/** Что именно FunPay назвал незаполненным: v.errors бывает [[поле, текст]], {поле: текст} или [текст] → [[поле, текст]] */
+export function offerErrors(v) {
+  const e = v?.errors;
+  if (!e || typeof e !== 'object') return [];
+  const list = Array.isArray(e) ? e.map((x) => (Array.isArray(x) ? x : x && typeof x === 'object' ? [x.field || x.name || x.id || '', x.message || x.msg || x.error || ''] : ['', x])) : Object.entries(e);
+  return list.map(([k, t]) => [String(k ?? ''), squash(Array.isArray(t) ? t.join('; ') : String(t ?? ''))]);
+}
+
+/** Форма лота, где пустые поля лота заполнены тем, что у него УЖЕ выбрано. Ничего нового не придумываем, берём по порядку:
+    такое же поле в другом месте формы (в том числе выключенное) → нажатая кнопка варианта → фильтр этого лота на странице раздела (own),
+    если он совпал с одним из вариантов поля. names — поля, которые назвал FunPay (пусто — смотрим все fields[…]).
+    → { pairs, state: [{name, label, empty, hidden, off}] } | null */
+export function repairOfferForm(html, { names = [], own = {} } = {}) {
+  const pairs = parseOfferForm(html);
+  const ed = parseOfferEditor(html);
+  if (!pairs || !ed) return null;
+  const d = doc(html);
+  const form = d.querySelector('form.form-offer-editor') || [...d.querySelectorAll('form')].find((f) => f.querySelector('[name=node_id]'));
+  const low = (x) => squash(String(x ?? '')).toLowerCase();
+  const want = new Set(names.filter(Boolean));
+  const state = [];
+  for (const name of new Set(ed.ctrls.filter((c) => /^fields\[/.test(c.name) || want.has(c.name)).map((c) => c.name))) {
+    const same = ed.ctrls.filter((c) => c.name === name);
+    const c = same.find((x) => !x.hidden && !x.disabled) || same[0];
+    const i = pairs.findIndex(([k]) => k === name);
+    const box = c.kind === 'checkbox';
+    let empty = !box && (i < 0 || !String(pairs[i][1]).trim());
+    if (empty && !name.endsWith('[]')) {
+      let v = same.filter((x) => x.kind !== 'radio' || x.checked).map((x) => String(x.value ?? '')).find((x) => x.trim()) || '';
+      const m = /^fields\[([^\]]+)\]$/.exec(name);
+      if (!v && m) {
+        const els = [...form.querySelectorAll('[name]')].filter((e) => e.getAttribute('name') === name);
+        const vars = [];
+        for (const e of els) {
+          const g = e.closest('.lot-field, .form-group') || e.parentElement;
+          for (const b of g?.querySelectorAll('button[value], [data-value]') || []) vars.push({ v: b.getAttribute('value') ?? b.getAttribute('data-value') ?? '', t: txt(b), on: /(^|\s)(active|selected)(\s|$)/.test(b.getAttribute('class') || '') });
+        }
+        for (const x of same) {
+          for (const o of x.options || []) vars.push({ v: o.value, t: o.text });
+          if (x.kind === 'radio') vars.push({ v: x.value, t: x.label });
+        }
+        v = vars.find((x) => x.on && x.v)?.v || '';
+        const f = low(own['f-' + m[1].toLowerCase()]);
+        if (!v && f) v = vars.find((x) => x.v && (low(x.v) === f || low(x.t) === f))?.v || '';
+      }
+      if (v) {
+        if (i >= 0) pairs[i][1] = v;
+        else pairs.push([name, v]);
+        empty = false;
+      }
+    }
+    state.push({ name, label: c.label + (c.lang === 'en' ? ' (на английском)' : ''), empty, hidden: same.every((x) => x.hidden), off: same.every((x) => x.disabled) });
+  }
+  return { pairs, state };
+}
+
 /** Публичная страница категории (/lots/123/ или /chips/123/): кто продаёт и кто в закрепе.
     FunPay: offer-promo — продавец в закрепе (стоит на своём месте с 📌),
     offer-promoted — копия закреплённого лота в самом верху списка. */
@@ -592,6 +648,7 @@ export function parseCatOffers(html) {
       amount: squash(txt(a.querySelector('.tc-amount'))),
       online: a.getAttribute('data-online') === '1' || !!a.querySelector('.media-user.online'),
       reviews: rc ? +rc : 0,
+      stars: +(/rating-([1-5])\b/.exec(a.querySelector('.rating-stars')?.getAttribute('class') || '') || [])[1] || 0, // 0 — рейтинга ещё нет
       f,
       promo,
       top,
