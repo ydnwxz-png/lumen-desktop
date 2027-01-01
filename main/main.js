@@ -1,9 +1,10 @@
 // © 2026 Lumen. Все права защищены. Копирование, изменение и распространение этого кода запрещены без разрешения автора (см. LICENSE).
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, shell, Notification, screen, session, nativeTheme, clipboard, protocol, powerMonitor, powerSaveBlocker } = require('electron');
+const { app, net, BrowserWindow, ipcMain, Tray, Menu, nativeImage, shell, Notification, screen, session, nativeTheme, clipboard, protocol, powerMonitor, powerSaveBlocker } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const store = require('./store');
-const { Session, cleanKey, UA } = require('./fp');
+const { Session, setNet, cleanKey, UA } = require('./fp');
+const { Net, chromeFetch, nodeFetch, note, LOG: NETLOG } = require('./net');
 const updater = require('./updater');
 const automation = require('./automation');
 const discord = require('./discord');
@@ -32,6 +33,23 @@ let quitting = false;
 const sessions = new Map();
 
 // ---------------------------------------------------------------- FunPay-сессии
+
+// С FunPay говорим через сеть Chromium — как обычный браузер. Запасной путь — fetch из Node.
+let netSes = null;
+const netSession = () => (netSes ||= session.fromPartition('lumen-net', { cache: false }));
+setNet(new Net({ chrome: chromeFetch(net, netSession), node: nodeFetch }, { reset: () => freshNet() }));
+// заметить, если подвисает сама программа, а не сеть
+let lagAt = Date.now();
+setInterval(() => {
+  const late = Date.now() - lagAt - 500;
+  lagAt = Date.now();
+  if (late > 300 && late < 60e3) note({ k: 'программа подвисла', q: 0, ms: late, way: '', r: '' });
+}, 500).unref?.();
+function netReport() {
+  const t = (d) => new Date(d).toTimeString().slice(0, 8);
+  const head = `Lumen ${app.getVersion()} · ${process.platform} ${process.arch} · ${new Date().toLocaleString('ru')} · плагины и автоматика: ${automation.info?.()?.info?.running ? 'вкл' : 'выкл'}`;
+  return [head, 'время · что · ждал очередь, мс · ответ, мс · путь · результат', ...NETLOG.map((x) => [t(x.at), x.k, x.q, x.ms, x.way, x.r].join(' · '))].join('\n');
+}
 
 // Сколько живёт общая копия списка чатов: у открытого аккаунта — 2,5 с (окно опрашивает раз в 3 с),
 // у остальных — 5 с (их проверяют раз в 6 с уведомления; плагины берут ту же копию без запроса).
@@ -114,6 +132,10 @@ handle('fp:upload', (id, url, file) => {
   return sessionFor(id).request({ url, xhr: true, file: { ...file, data: Buffer.from(file.data) } });
 });
 
+handle('app:netReport', () => {
+  clipboard.writeText(netReport());
+  return NETLOG.length;
+});
 handle('store:get', (key, def) => store.get(key, def));
 handle('store:set', (key, value) => store.set(key, value));
 
@@ -381,6 +403,7 @@ handle('app:keepAwake', (on) => {
 // После сна старые соединения с FunPay «мёртвые»: запрос висел бы 30 с, потом ещё раз — отсюда минута загрузки.
 // Просыпаемся — сразу берём новые соединения, а автоматике даём минуту, пока поднимется сеть.
 function freshNet() {
+  netSes?.closeAllConnections().catch(() => {});
   try {
     const sym = Symbol.for('undici.globalDispatcher.1');
     const old = globalThis[sym];

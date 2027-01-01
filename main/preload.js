@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('api', {
     discord: (opts) => call('app:discord', opts),
     discordAvailable: () => call('app:discordAvailable'),
     clipboard: () => call('app:clipboard'),
+    netReport: () => call('app:netReport'),
     copy: (t) => call('app:copy', t),
     open: (url) => call('app:open', url),
     browser: (id, url) => call('app:browser', id, url),

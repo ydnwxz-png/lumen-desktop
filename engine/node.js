@@ -18,7 +18,7 @@ export async function accountFromSession(session) {
   await ensureDOM();
   return createAccount({
     auth: (force) => session.auth(force),
-    req: (o) => session.request(o),
+    req: (o) => session.request({ ...o, bg: !o.latest }), // автоматика и плагины: чаты и отправка из окна идут раньше. С меткой latest — чат открыл человек на странице плагина
     runner: (o, r) => session.runner(o, r),
     upload: (url, file) => session.request({ url, xhr: true, file: { ...file, data: Buffer.from(file.data) } }),
   });

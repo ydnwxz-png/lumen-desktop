@@ -2,6 +2,9 @@
 // FunPay-клиент главного процесса: куки (golden_key, PHPSESSID, golden_seal), вход, runner, загрузка файлов.
 // Чистый Node (fetch), без Electron — поэтому тестируется отдельно.
 
+const { AsyncLocalStorage } = require('async_hooks');
+const { Net, nodeFetch, kind, note } = require('./net');
+
 const BASE = 'https://funpay.com';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36';
 const AUTH_TTL = 20 * 60e3;
@@ -23,10 +26,18 @@ const COOL = [2000, 4000, 8000, 15000, 20000]; // пауза после 429, р�
 // FunPay ограничивает частоту по IP, а все аккаунты программы ходят с одного IP — пауза общая на все сессии
 const LIMIT = { until: 0, level: 0 };
 const HIST_TTL = 30e3;
+const HEDGE = 2500; // столько ждём ответа, прежде чем спросить ещё раз другим путём
+const POLL_WAIT = 12000; // опрос чатов: завис — быстрее спросить снова
+const HI_MAX = 3; // страниц, которые ждёт человек, одновременно
+// по умолчанию — только Node (тесты, сервер); приложение добавляет сеть Chromium через setNet()
+let NET = new Net({ node: nodeFetch });
+const setNet = (n) => (NET = n);
 // запросы, которые ждёт человек: открыть чат, отправить форму/картинку, открыть заказ
-const isUserReq = (o) => !!o && (!!o.file || (o.method && o.method !== 'GET') || /^\/chat\/\?node=|^\/orders\/[A-Za-z0-9]+\/?$/.test(String(o.url || '')));
+const isUserReq = (o) => !!o && !o.safe && (!!o.file || (o.method && o.method !== 'GET') || /^\/chat\/\?node=|^\/orders\/[A-Za-z0-9]+\/?$/.test(String(o.url || '')));
 const isHistory = (o) => o && (!o.method || o.method === 'GET') && !o.form && !o.file && /^\/chat\/history\?/.test(String(o.url || ''));
 const FUNPAY_HOST = /^([a-z0-9-]+\.)*funpay\.com$/i;
+const JOB = new AsyncLocalStorage(); // какой запрос сейчас выполняется
+const skipped = () => Object.assign(new Error('Открыт другой чат'), { skipped: true });
 const SUPPORT = 'https://support.funpay.com';
 const SUPPORT_CAT = '1'; // «Подтверждение заказа»
 const escHtml = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -98,7 +109,8 @@ function isCloudflare(text) {
 }
 
 function netErr(e) {
-  const c = e && (e.cause?.code || e.code || e.name);
+  if (e && e.side) return 'FunPay не узнал аккаунт';
+  const c = e && (e.cause?.code || (typeof e.code === 'string' && e.code) || e.name);
   if (c === 'TimeoutError' || c === 'UND_ERR_CONNECT_TIMEOUT') return 'FunPay долго не отвечает';
   if (c === 'ENOTFOUND' || c === 'EAI_AGAIN') return 'Нет интернета';
   if (c === 'ECONNRESET' || c === 'ECONNREFUSED') return 'Соединение с FunPay оборвалось';
@@ -140,15 +152,23 @@ class Session {
     this.freshAt = 0;
     this.dirty = false;
     this.onCookies = opts.onCookies || (() => {});
-    this.fetch = opts.fetch || globalThis.fetch;
+    this.net = opts.net || (opts.fetch ? new Net({ node: async (u, o) => opts.fetch(u, { ...o, redirect: 'manual' }) }) : null);
+    this.hedge = opts.hedge ?? HEDGE;
+    // FunPay отвечает одной сессии по очереди. Страницы человека, страницы фона и опрос с отправкой идут
+    // в трёх разных сессиях: тяжёлая страница продаж не держит ни чат, ни сообщение.
+    this.sides = { hi: { sid: '', off: 0 }, bg: { sid: '', off: 0 } };
     this.base = opts.base || BASE;
     this.supportBase = opts.support || SUPPORT;
     this.sjar = new Map(); // куки support.funpay.com — отдельно, чтобы их PHPSESSID не затёр сессию funpay.com
-    // две очереди: то, что ждёт человек (открыть чат, отправить), идёт раньше фоновых проверок
+    // Очереди. Человек (открыть чат, отправить) не ждёт никого: ни фон, ни опрос чатов.
     this.qHi = [];
+    this.qPoll = [];
+    this.qMid = [];
     this.qLo = [];
-    this.busy = false;
-    this.curHi = false;
+    this.hi = new Set(); // действия человека в работе
+    this.runPoll = null;
+    this.runLo = null;
+    this.authP = null; // вход в процессе — один на всех
     // общий кэш опроса (см. SHARED)
     this.fresh = opts.fresh || 2500; // сколько мс копия списка чатов считается свежей
     this.snap = new Map(); // 'type:id' → { type, id, tag, data, at }
@@ -160,33 +180,73 @@ class Session {
     // темп: пауза между запросами и после 429
     this.gap = opts.gap ?? GAP;
     this.lastAt = 0;
+    this.hiWait = opts.hiWait ?? 10000;
     this.authFail = null; // { n, until, msg } — вход не удался: не долбим FunPay, ждём
   }
 
-  // Все публичные вызовы идут по очереди: куки и csrf не перемешиваются.
-  /** По одному запросу за раз. hi — действия человека: обгоняют фоновые опросы, плагины, проверки. */
-  lock(fn, hi = false) {
+  /** Три независимые очереди:
+      человек ('hi') — страницы открываются до HI_MAX сразу, отправка — строго по одной, чтобы сообщения не менялись местами;
+      опрос чатов ('poll') — по одному, не мешает ни человеку, ни фону;
+      фон ('mid' — чаты и заказы для автоматики и плагинов, false — остальное) — по одному и только когда человек ничего не ждёт.
+      read: запрос только читает. latest: метка — нужен только последний такой запрос (быстро щёлкаешь по чатам — старые отменяются). */
+  lock(fn, lvl = false, { read = false, latest = '', first = false } = {}) {
     return new Promise((resolve, reject) => {
-      (hi ? this.qHi : this.qLo).push({ fn, resolve, reject, hi });
+      const hi = lvl === true || lvl === 'hi';
+      const job = { fn, resolve, reject, hi, read, latest, ctl: latest ? new AbortController() : null, at: Date.now() };
+      if (latest) {
+        const old = this.qHi.filter((x) => x.latest === latest);
+        this.qHi = this.qHi.filter((x) => x.latest !== latest);
+        for (const x of old) x.reject(skipped());
+        for (const x of [...this.hi])
+          if (x.latest === latest) {
+            x.ctl.abort();
+            this.hi.delete(x); // место свободно сразу, не ждём, пока старый запрос закроется
+          }
+      }
+      const q = hi ? this.qHi : lvl === 'poll' ? this.qPoll : lvl === 'mid' ? this.qMid : this.qLo;
+      if (first) q.unshift(job);
+      else q.push(job);
       this.pump();
     });
   }
 
-  async pump() {
-    if (this.busy) return;
-    const job = this.qHi.shift() || this.qLo.shift();
-    if (!job) return;
-    this.busy = true;
-    this.curHi = job.hi;
+  pump() {
+    for (let i = 0; i < this.qHi.length; ) {
+      const x = this.qHi[i];
+      const run = [...this.hi];
+      const ok = x.read ? run.filter((j) => j.read).length < HI_MAX : !run.some((j) => !j.read) && !this.qHi.slice(0, i).some((j) => !j.read);
+      if (!ok) {
+        i++;
+        continue;
+      }
+      this.qHi.splice(i, 1);
+      this.hi.add(x);
+      this.run(x);
+    }
+    if (!this.runPoll && this.qPoll.length) this.run((this.runPoll = this.qPoll.shift()));
+    if (!this.runLo && !this.hi.size && !this.qHi.length) {
+      const job = this.qMid.shift() || this.qLo.shift();
+      if (job) this.run((this.runLo = job));
+    }
+  }
+
+  async run(job) {
+    job.q = Date.now() - job.at;
     try {
-      job.resolve(await job.fn());
+      job.resolve(await JOB.run(job, job.fn));
     } catch (e) {
-      job.reject(e);
+      job.reject(job.ctl?.signal.aborted ? skipped() : e);
     } finally {
-      this.busy = false;
-      this.curHi = false;
+      this.hi.delete(job);
+      if (this.runPoll === job) this.runPoll = null;
+      if (this.runLo === job) this.runLo = null;
       this.pump();
     }
+  }
+
+  /** Этот запрос ждёт человек? */
+  get curHi() {
+    return !!JOB.getStore()?.hi;
   }
 
   url(u) {
@@ -243,16 +303,13 @@ class Session {
     } catch {}
   }
 
-  async once(method, url, body, xhr, noSession) {
+  /** Один запрос с переходами. safe — только чтение: можно спросить второй раз, если первый молчит. */
+  async once(method, url, body, xhr, noSession, safe = method === 'GET') {
     url = this.url(url);
     for (let hop = 0; hop < 6; hop++) {
       if (!this.allowed(url)) throw new Error('FunPay перенаправил на чужой сайт: ' + new URL(url).hostname);
       await this.pace();
-      const headers = {
-        'User-Agent': this.ua,
-        'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.8',
-        Cookie: this.cookieHeader(noSession),
-      };
+      const headers = { 'User-Agent': this.ua, 'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.8' };
       if (xhr) {
         headers['X-Requested-With'] = 'XMLHttpRequest';
         headers.Accept = 'application/json, text/javascript, */*; q=0.01';
@@ -261,40 +318,109 @@ class Session {
       } else {
         headers.Accept = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
       }
-      let res;
-      try {
-        res = await this.fetch(url, {
-          method,
-          headers,
-          body: method === 'POST' ? body : undefined,
-          redirect: 'manual',
-          signal: AbortSignal.timeout(30000),
-        });
-      } catch (e) {
-        throw new Error(netErr(e));
-      }
-      this.capture(res.headers);
-      this.onStatus(res);
-      if (res.status >= 300 && res.status < 400) {
-        const loc = res.headers.get('location');
+      const r = await this.fetchBoth(method, url, headers, method === 'POST' ? body : undefined, noSession, safe);
+      this.onStatus(r);
+      if (r.status >= 300 && r.status < 400) {
+        const loc = r.headers.get('location');
         if (loc) {
           url = new URL(loc, url).href;
           method = 'GET';
           body = undefined;
+          safe = true;
           continue;
         }
       }
-      const text = await res.text();
-      return { status: res.status, text, url };
+      return { status: r.status, text: r.text, url };
     }
     throw new Error('Слишком много перенаправлений');
+  }
+
+  /** Спросить FunPay. Молчит дольше hedge — параллельно спрашиваем другим путём, берём того, кто ответил первым.
+      Страницы просим в отдельной сессии (см. sides); не подошла — в основной. */
+  async fetchBoth(method, url, headers, body, noSession, safe) {
+    const net = this.net || NET;
+    const job = JOB.getStore();
+    const t0 = Date.now();
+    const limit = AbortSignal.timeout(job?.hi && method === 'GET' ? this.hiWait : job && job === this.runPoll ? Math.min(POLL_WAIT, this.hiWait * 1.2) : 30000);
+    const box = job?.hi ? this.sides.hi : this.sides.bg;
+    const more = safe && method === 'POST' && /\/orders\/(trade)?(\?|$)/.test(url); // «показать ещё» в списке заказов
+    const hist = safe && method === 'GET' && /\/chat\/history\?/.test(url);
+    const page = more || hist || (safe && method === 'GET' && !noSession && !headers['X-Requested-With'] && this.isAuthed() && /\/(chat|orders|users)\/|\/account\/balance|\/(lots|chips)\/\d+\/?(\?|$)/.test(url));
+    const way = net.pick();
+    const alt = net.other(way);
+    const ask = (way, side, n) => {
+      const ctl = new AbortController();
+      const signal = AbortSignal.any([limit, ctl.signal, ...(job?.ctl ? [job.ctl.signal] : [])]);
+      const Cookie = this.cookieHeader(noSession || side) + (side && box.sid ? '; PHPSESSID=' + box.sid : '');
+      const p = (async () => {
+        const res = await net.go(way, url, { method, headers: { ...headers, Cookie }, body, signal });
+        const text = await res.text();
+        if (side) {
+          // отдельная сессия подходит, только если FunPay узнал в ней этот же аккаунт
+          const lost = res.status === 200 && (more || hist) ? !text.includes(more ? 'tc-item' : '"messages"') : res.status === 200 ? parseMain(text)?.userId !== this.app?.userId : res.status === 428 || (res.status < 400 && /login/.test(res.headers.get('location') || ''));
+          if (lost) throw Object.assign(new Error('сессия не подошла'), { side: true });
+        }
+        const out = { status: res.status, headers: res.headers, text, way, side, n };
+        // этот путь FunPay не пускает — пробуем другой, а если не пустит и он, отдаём что есть
+        if (safe && alt !== way && (res.status === 403 || (res.status >= 503 && isCloudflare(text)))) throw Object.assign(new Error('HTTP ' + res.status), { out });
+        return out;
+      })();
+      return { p, ctl };
+    };
+    const useSide = page && Date.now() > box.off;
+    const runs = [ask(way, useSide, 0)];
+    let out;
+    try {
+      out = await new Promise((resolve, reject) => {
+        let left = 1;
+        let first = null;
+        const second = () => {
+          if (runs.length > 1 || !safe || limit.aborted || job?.ctl?.signal.aborted) return false;
+          left++;
+          runs.push(ask(alt, page && !useSide, 1));
+          runs[1].p.then(resolve, fail);
+          return true;
+        };
+        const timer = safe ? setTimeout(second, job?.hi ? this.hedge : this.hedge * 1.6) : null;
+        const fail = (e) => {
+          left--;
+          if (e.side) Object.assign(box, { sid: '', off: Date.now() + 10 * 60e3 }); // пока обходимся основной
+          if (!first || first.side || (e.out && !first.out)) first = e;
+          // сразу ошибка, а не молчание, — другой путь пробуем тут же
+          if (second() || left > 0) return;
+          clearTimeout(timer);
+          first.out ? resolve(first.out) : reject(first);
+        };
+        runs[0].p.then((v) => (clearTimeout(timer), resolve(v)), fail);
+      });
+    } catch (e) {
+      const mine = job?.ctl?.signal.aborted;
+      if (!mine) net.bad(way);
+      note({ k: kind(method, url), q: job?.q || 0, ms: Date.now() - t0, way: runs[1] ? 'оба' : way, r: mine ? 'отменён' : netErr(e) });
+      throw Object.assign(new Error(netErr(e)), { net: true });
+    } finally {
+      for (const r of runs) {
+        r.p.catch(() => {});
+        r.ctl.abort(); // проигравший больше не нужен (у ответившего тело уже прочитано)
+      }
+    }
+    const rescue = out.n === 1;
+    net.good(out.way, rescue && box.off < Date.now());
+    if (out.side) {
+      const jar = new Map();
+      captureTo(jar, out.headers);
+      if (jar.get('PHPSESSID')) box.sid = jar.get('PHPSESSID');
+    } else this.capture(out.headers);
+    note({ k: kind(method, url), q: job?.q || 0, ms: Date.now() - t0, way: out.way + (out.side ? '+' : '') + (rescue ? ' выручил' : ''), r: out.status });
+    if (job) job.q = 0;
+    return out;
   }
 
   /** Не чаще раза в this.gap мс и не раньше, чем кончится пауза после 429. */
   async pace() {
     // действие человека не висит минутами из-за паузы после 429: ждём максимум 3 с
     const cool = Math.min(LIMIT.until - Date.now(), this.curHi ? 3000 : Infinity);
-    const wait = Math.max(this.lastAt + this.gap - Date.now(), cool, 0);
+    const wait = Math.max(this.lastAt + (this.curHi ? Math.min(this.gap, 80) : this.gap) - Date.now(), cool, 0);
     if (wait > 0) await sleep(wait);
     this.lastAt = Date.now();
   }
@@ -328,6 +454,11 @@ class Session {
     if (!force && this.isAuthed() && Date.now() - this.authAt < AUTH_TTL) return this.app;
     // вход недавно не удался (неверный ключ, нет сети) — не грузим главную FunPay на каждый запрос
     if (!force && this.authFail && Date.now() < this.authFail.until) throw new Error(this.authFail.msg);
+    // вход уже идёт — ждём его, а не начинаем второй
+    return (this.authP ||= this._authRun(force).finally(() => (this.authP = null)));
+  }
+
+  async _authRun(force) {
     try {
       const d = await this._authNet(force);
       this.authFail = null;
@@ -351,9 +482,8 @@ class Session {
     let notKnown = false;
     for (let attempt = 1; modes.length && attempt <= 5; attempt++) {
       const fresh = modes[0];
-      if (fresh) {
-        if (this.jar.delete('PHPSESSID')) this.dirty = true;
-      } else if (saved && this.jar.get('PHPSESSID') !== saved) {
+      // новую сессию просим без старой куки, но саму куку не трогаем: рядом может открываться чат
+      if (!fresh && saved && this.jar.get('PHPSESSID') !== saved) {
         this.jar.set('PHPSESSID', saved);
         this.dirty = true;
       }
@@ -412,16 +542,31 @@ class Session {
     return undefined;
   }
 
-  async _request({ method = 'GET', url, form, xhr = false, csrf = false, file }) {
-    await this._auth(false);
+  async _request({ method = 'GET', url, form, xhr = false, csrf = false, file, safe }) {
     if (file) method = 'POST';
-    let r = await this.once(method, url, this.buildBody({ form, csrf, file }), xhr, false);
+    safe ??= method === 'GET';
+    // вход пора обновить, но он ещё живой: чат открываем сразу, а вход обновится в фоне
+    if (safe && this.curHi && this.isAuthed() && Date.now() - this.authAt < AUTH_TTL * 6) {
+      if (Date.now() - this.authAt > AUTH_TTL && !this.authP) this.lock(() => this._auth(false)).catch(() => {});
+    } else {
+      if (this.authP) await this.authP; // токен вот-вот сменится — отправлять со старым нельзя
+      await this._auth(false);
+    }
+    const go = () => this.once(method, url, this.buildBody({ form, csrf, file }), xhr, false, safe);
+    let r;
+    try {
+      r = await go();
+    } catch (e) {
+      // страница зависла или связь моргнула: открыть ещё раз безопасно (отправку сами не повторяем)
+      if (!e.net || method !== 'GET' || !this.curHi || JOB.getStore()?.ctl?.signal.aborted) throw e;
+      r = await go();
+    }
     // 429: FunPay запрос не выполнил — ждём паузу (её выставил onStatus) и повторяем, а не теряем сообщение или ответ.
     // Повтор безопасен: отклонённый запрос FunPay не обработал, дубля не будет.
-    for (let i = 0; i < (this.curHi ? 1 : 3) && r.status === 429; i++) r = await this.once(method, url, this.buildBody({ form, csrf, file }), xhr, false);
+    for (let i = 0; i < (this.curHi ? 1 : 3) && r.status === 429; i++) r = await go();
     if (r.status === 428) {
       await this.refreshSeal();
-      r = await this.once(method, url, this.buildBody({ form, csrf, file }), xhr, false);
+      r = await go();
       if (r.status === 428) throw new Error('FunPay просит войти заново (428). Обнови golden_key или войди через браузер.');
     }
     if (r.text.includes('account-blocked-box') && !xhr) throw new Error('Аккаунт заблокирован администрацией FunPay');
@@ -440,6 +585,7 @@ class Session {
       ],
       xhr: true,
       csrf: true,
+      safe: !request || request === 'false', // опрос можно повторить, отправку — нет
     });
     if (r.text.includes('account-blocked-box')) throw new Error('Аккаунт заблокирован администрацией FunPay');
     // 429 — FunPay просит подождать; 5xx — у FunPay сбой. Перелогин тут не поможет, только добавит запросов.
@@ -451,7 +597,8 @@ class Session {
     } catch {
       if (retry) {
         await this._auth(true);
-        return this._runner(objects, request, false);
+        // сообщение могло уже уйти — сами второй раз не отправляем, чтобы покупатель не получил его дважды
+        if (!request || request === 'false') return this._runner(objects, request, false);
       }
       throw new Error(`FunPay ответил не JSON (HTTP ${r.status})`);
     }
@@ -491,7 +638,9 @@ class Session {
       if (!headers.Cookie) delete headers.Cookie;
       let res;
       try {
-        res = await this.fetch(url, { method, headers, body: method === 'POST' ? body : undefined, redirect: 'manual', signal: AbortSignal.timeout(30000) });
+        const net = this.net || NET;
+        // вход в поддержку ставит куки на переходах, а сеть Chromium их там не показывает — поэтому через Node
+        res = await net.go('node', url, { method, headers, body: method === 'POST' ? body : undefined, signal: AbortSignal.timeout(30000) });
       } catch (e) {
         throw new Error(netErr(e));
       }
@@ -564,10 +713,13 @@ class Session {
   }
 
   auth(force = false) {
-    return this.lock(() => this._auth(force), true);
+    return this.lock(() => this._auth(force), true, { read: true });
   }
   request(opts) {
-    if (!isHistory(opts)) return this.lock(() => this._request(opts), isUserReq(opts));
+    // bg — запрос автоматики или плагина: раньше остального фона, но человек его не ждёт
+    // slow — длинная загрузка истории продаж: после всего остального
+    const list = !opts.slow && /^\/orders\/(trade)?(\?|$)/.test(String(opts.url || ''));
+    if (!isHistory(opts)) return this.lock(() => this._request(opts), isUserReq(opts) ? (opts.bg ? 'mid' : 'hi') : list ? 'mid' : false, { read: !opts.file && (!opts.method || opts.method === 'GET'), latest: opts.bg ? '' : opts.latest || '' });
     // История чата: одинаковые запросы (окно, автоматика, плагины) — один поход в FunPay.
     // Кэш живёт, пока список чатов не изменился: новое сообщение → новый запрос.
     const key = opts.url;
@@ -585,7 +737,7 @@ class Session {
       const r = await this._request(opts);
       if (r.status === 200) this.histPut(key, seq, r);
       return r;
-    }, older);
+    }, older, { read: true });
     this.histFlight.set(fk, p);
     p.then(
       () => this.histFlight.delete(fk),
@@ -616,7 +768,7 @@ class Session {
     }
     // отправка сообщения и открытый чат (chat_node) — вне очереди
     const hi = !!request && request !== 'false' || !list || list.some((o) => o.type === 'chat_node');
-    if (!list || !list.some((o) => SHARED.has(o.type))) return this.lock(() => this._runner(typeof objects === 'string' ? objects : JSON.stringify(objects), request), hi);
+    if (!list || !list.some((o) => SHARED.has(o.type))) return this.lock(() => this._runner(typeof objects === 'string' ? objects : JSON.stringify(objects), request), hi, { read: !request || request === 'false' });
     return this.poll(list);
   }
 
@@ -647,7 +799,8 @@ class Session {
         if (hit2) return hit2;
       }
     }
-    const p = this.lock(() => this._poll(list, onlyShared), list.some((o) => o.type === 'chat_node'));
+    // открытый чат — раньше остальных опросов
+    const p = this.lock(() => this._poll(list, onlyShared), 'poll', { first: list.some((o) => o.type === 'chat_node') });
     if (list.some((o) => o.type === 'chat_bookmarks')) {
       this.inflight = p;
       p.catch(() => {}).then(() => this.inflight === p && (this.inflight = null));
@@ -710,4 +863,4 @@ class Session {
   }
 }
 
-module.exports = { Session, cleanKey, parseMain, parseSupportToken, decodeEntities, UA, BASE, NOT_KNOWN };
+module.exports = { Session, setNet, cleanKey, parseMain, parseSupportToken, decodeEntities, UA, BASE, NOT_KNOWN };
