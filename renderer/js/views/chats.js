@@ -2,6 +2,7 @@
 // Экран чатов: список с папками и поиском, переписка, отправка, шаблоны, картинки.
 import { $, $$, el, esc, avatar, richText, debounce, flip, hhmm, dayLabel, dayKey, stripZW, findOrderIds, copyText, fpTime } from '../core/util.js';
 import { icon } from '../core/icons.js';
+import { sendOnce, isSending } from '../core/once.js';
 import { S, bus, meta, setMeta, saveTemplates } from '../core/state.js';
 import { CS, setOpenProvider, pollNow, reallyFocused } from '../features/poller.js';
 import { fill } from '../features/templates.js';
@@ -234,7 +235,7 @@ async function resolveUids() {
   uidBusy = true;
   try {
     const me = String(S.me?.userId || '');
-    for (const c of CS.chats.slice(0, 60)) {
+    for (const c of CS.chats.slice(0, 20)) {
       if (!S.backend?.history || peerUid(c) || uidTried.has(c.id)) continue;
       uidTried.add(c.id);
       try {
@@ -244,7 +245,7 @@ async function resolveUids() {
         if (!uid) uid = (h.messages || []).map((x) => String(x.authorId || '')).find((x) => x && x !== '0' && x !== me) || '';
         if (uid) setMeta(c.id, { uid });
       } catch {}
-      await new Promise((r) => setTimeout(r, 1200)); // бережно к FunPay: не чаще раза в секунду
+      await new Promise((r) => setTimeout(r, 6000)); // это только украшение — не спешим
     }
   } finally {
     uidBusy = false;
@@ -306,13 +307,29 @@ export async function openChat(node) {
     ta?.focus();
     return;
   }
+  keepChat();
   const my = ++V.gen;
   Object.assign(V, { open: node, page: null, msgs: [], ids: new Set(), more: false, reply: null, attach: null, pending: [], below: 0 });
   items.forEach((e, id) => e.classList.toggle('on', id === node));
   chatEl.innerHTML = `<div class="chat-head"><div class="skel" style="width:42px;height:42px;border-radius:50%"></div><div class="col" style="gap:6px"><div class="skel" style="width:140px;height:13px"></div><div class="skel" style="width:80px;height:10px"></div></div></div><div class="msgs"><div class="msgs-inner">${[60, 40, 70, 35, 55].map((w, i) => `<div class="skel" style="height:38px;width:${w}%;border-radius:18px;margin:6px 0;${i % 2 ? 'align-self:flex-end' : ''}"></div>`).join('')}</div></div>`;
+  // этот чат уже открывали — сразу показываем, что было, а свежее подгружаем следом
+  const old = KEEP.get(S.backend)?.get(String(node));
+  if (old) {
+    V.page = old.page;
+    buildChat();
+    setMessages(old.msgs);
+    V.more = old.more;
+    if (old.draft) {
+      ta.value = old.draft;
+      ta.dispatchEvent(new Event('input'));
+    }
+    scrollBottom(false);
+    ta.focus();
+  }
   try {
-    const page = await S.backend.openChat(node);
+    const page = await S.backend.openChat(node, 'chat');
     if (my !== V.gen) return;
+    if (old) return freshen(page);
     V.page = page;
     peerAt = Date.now();
     if (page.nodeId && page.nodeId !== node) V.open = page.nodeId;
@@ -331,12 +348,47 @@ export async function openChat(node) {
     pollNow();
   } catch (e) {
     if (my !== V.gen) return;
+    if (old) return void toast('Чат не обновился', e.message, { ms: 3500 }); // показываем, что было
     chatEl.innerHTML = `<div class="empty"><div class="orb" style="color:var(--bad)">${icon('alert', 30)}</div><h3>Чат не открылся</h3><p>${esc(e.message)}</p><button class="btn pri" data-retry>${icon('refresh', 16)}Ещё раз</button></div>`;
     $('[data-retry]', chatEl).onclick = () => {
       V.open = null;
       openChat(node);
     };
   }
+}
+
+// последние открытые чаты: открываются сразу, без ожидания FunPay
+const KEEP = new WeakMap(); // аккаунт → Map(чат → { page, msgs, more, draft })
+function keepChat() {
+  if (!V.open || !V.page || !V.msgs.length || !S.backend) return;
+  if (!KEEP.has(S.backend)) KEEP.set(S.backend, new Map());
+  const m = KEEP.get(S.backend);
+  const k = String(V.open);
+  m.delete(k);
+  m.set(k, { page: V.page, msgs: V.msgs.slice(-60), more: V.more || V.msgs.length > 60, draft: ta?.value || '' });
+  if (m.size > 40) m.delete(m.keys().next().value);
+}
+/** Чат показан из памяти, пришла свежая страница: дописываем новое, черновик и отправляемое не трогаем. */
+function freshen(page) {
+  V.page = { ...page, peerAvatar: page.peerAvatar || V.page.peerAvatar };
+  peerAt = Date.now();
+  const c = CS.chats.find((x) => x.id === V.open);
+  if (c?.unread) {
+    c.unread = false;
+    renderList();
+  }
+  const last = V.msgs.length ? V.msgs[V.msgs.length - 1].id : 0;
+  // написали столько, что старое и новое не стыкуются, — берём свежую страницу целиком
+  if (page.messages.length && page.messages[0].id > last) {
+    V.msgs = page.messages;
+    V.more = page.messages.length >= 20;
+    rebuild();
+    scrollBottom(false);
+  } else {
+    onMessages(page.messages.filter((m) => m.id > last));
+    renderHead();
+  }
+  pollNow();
 }
 
 function buildChat() {
@@ -455,12 +507,12 @@ function renderHead() {
 }
 
 /* «Онлайн» собеседника. Раньше статус брался один раз при открытии чата: сидишь в чате — видишь «Онлайн»,
-   а человек давно ушёл. Теперь, пока чат открыт и Lumen перед глазами, перечитываем шапку чата раз в 40 с
+   а человек давно ушёл. Теперь, пока чат открыт и Lumen перед глазами, перечитываем шапку чата раз в 90 с
    (и сразу, когда вернулся в окно). Пишет сообщение — значит, точно в сети. */
 let peerAt = 0, peerBusy = false;
 async function refreshPeer(force) {
   if (peerBusy || !V.page || !V.open || !S.backend?.peerInfo || S.view !== 'chats') return;
-  if (!force && (!reallyFocused() || Date.now() - peerAt < 40e3)) return;
+  if (!force && (!reallyFocused() || Date.now() - peerAt < 90e3)) return;
   const node = V.open, my = V.gen;
   peerBusy = true;
   peerAt = Date.now();
@@ -477,7 +529,7 @@ async function refreshPeer(force) {
   }
 }
 setInterval(() => refreshPeer(false), 10e3);
-if (window.api) window.api.app.on('app:focus', (f) => f && Date.now() - peerAt > 10e3 && refreshPeer(true));
+if (window.api) window.api.app.on('app:focus', (f) => f && Date.now() - peerAt > 45e3 && refreshPeer(true));
 function peerWrote() {
   if (!V.page || /онлайн|online/i.test(V.page.peerStatus || '')) return;
   V.page.peerStatus = 'Онлайн';
@@ -936,9 +988,10 @@ function addPending(m) {
 
 async function sendText(text, p) {
   const node = V.open;
+  if (isSending(node, text)) return p || toast('Уже отправлено', 'Такое же сообщение ушло только что', { ms: 1800 });
   p ||= addPending({ text });
   try {
-    await S.backend.send(node, text);
+    await sendOnce(node, text, () => S.backend.send(node, text));
     p.sent = Date.now();
     const b = innerEl?.querySelector(`[data-id="${p.m.id}"] .meta`);
     if (b) b.innerHTML = `${hhmm(new Date())}${icon('check', 13)}`;
@@ -972,11 +1025,20 @@ function markFailed(p, e) {
   err('Сообщение не ушло', e);
 }
 
-function retry(b) {
+async function retry(b) {
   const p = b._p;
-  if (!p) return;
+  if (!p?.failed) return; // уже повторяем
+  const node = V.open;
   p.failed = '';
   b.classList.remove('failed');
+  // связь оборвалась уже после отправки? Тогда сообщение в чате есть — второй раз не шлём
+  try {
+    const r = await S.backend.poll(node, V.msgs.reduce((m, x) => Math.max(m, +x.id || 0), 0));
+    if (V.open !== node) return;
+    if (r?.messages?.length) onMessages(r.messages);
+    if (!V.pending.includes(p)) return;
+  } catch {}
+  if (V.open !== node) return;
   if (p.m.file) sendImage(p.m.file, p);
   else sendText(p.m.text, p);
 }

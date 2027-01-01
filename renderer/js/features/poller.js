@@ -15,6 +15,7 @@ let running = false;
 let again = false;
 let gen = 0;
 let startedAt = 0;
+let fails = 0; // сколько опросов подряд не ответили
 let slow = 0; // после 429 опрашиваем реже, потом постепенно возвращаемся
 
 // Журнал последних входящих: что показали и почему пропустили (Настройки → Уведомления)
@@ -40,7 +41,7 @@ setInterval(() => {
 }, 15000);
 
 // Баланс: обновляем только цифру, без перезахода. После заказа/подтверждения/возврата — сразу,
-// иначе раз в 30 с, пока окно перед глазами (в фоне — раз в 3 минуты), и сразу, когда вернулся в окно
+// иначе раз в 90 с, пока окно перед глазами (в фоне — раз в 5 минут), и сразу, когда вернулся в окно
 // или открыл «Главную» / «Финансы».
 let balAt = 0;
 let balBusy = false;
@@ -67,10 +68,10 @@ export function balanceSoon(ms = 2500) {
 }
 setInterval(() => {
   if (!S.me || S.demo) return;
-  if (Date.now() - balAt > (reallyFocused() ? 30e3 : 180e3)) refreshBalance();
+  if (Date.now() - balAt > (reallyFocused() ? 90e3 : 300e3)) refreshBalance();
 }, 10000);
 /** Посмотреть баланс, если давно не смотрели (вернулся в окно, открыл раздел с балансом). */
-export function balanceIfStale(ms = 15e3) {
+export function balanceIfStale(ms = 45e3) {
   if (S.me && !S.demo && Date.now() - balAt > ms) refreshBalance();
 }
 if (typeof window !== 'undefined' && window.api) window.api.app.on('app:focus', (f) => f && balanceIfStale());
@@ -134,6 +135,7 @@ async function loop() {
     // список не изменился — разбирать и перерисовывать нечего (первый опрос после старта — всегда)
     if (r.chats && !(r.same && !first)) handleChats(r.chats);
     if (r.messages?.length && node) bus.emit('messages', node, r.messages);
+    fails = 0;
     status('ok');
   } catch (e) {
     if (my !== gen) return;
@@ -142,14 +144,16 @@ async function loop() {
     if (/429/.test(msg)) {
       slow = Math.min(4, slow + 1);
       status('ok', 'FunPay просит не спешить — проверяю реже');
-    } else status('err', msg);
+      // один пропавший ответ — ещё не обрыв: сразу спрашиваем снова и только потом пишем «Нет связи»
+    } else if (++fails > 1 || CS.status === 'load') status('err', msg);
+    else again = true;
   } finally {
     if (my === gen) running = false;
   }
   if (my !== gen) return;
   const base = Math.max(2, +S.settings.pollInterval || 3) * 1000;
   if (CS.status === 'ok' && !CS.error && slow) slow--;
-  const wait = again ? 50 : CS.status === 'err' ? Math.min(30000, base * 3) : (reallyFocused() || over() ? base : base * 1.6) * (1 + slow);
+  const wait = again ? (fails ? 700 : 50) : CS.status === 'err' ? Math.min(30000, base * 3) : (reallyFocused() || over() ? base : base * 1.6) * (1 + slow);
   again = false;
   clearTimeout(timer);
   timer = setTimeout(loop, wait);

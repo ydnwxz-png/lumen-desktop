@@ -1,6 +1,6 @@
 // © 2026 Lumen. Все права защищены. Копирование, изменение и распространение этого кода запрещены без разрешения автора (см. LICENSE).
 // Продажи и покупки: фильтры, поиск, подгрузка, шторка заказа.
-import { $, el, esc, avatar, debounce, countUp, fmtNum, parseFpDate, plural } from '../core/util.js';
+import { $, el, esc, avatar, debounce, countUp, fmtNum, parseFpDate, fpDate, plural } from '../core/util.js';
 import { icon } from '../core/icons.js';
 import { S, bus, persist } from '../core/state.js';
 import { seg, modal } from '../ui/kit.js';
@@ -205,7 +205,7 @@ function render(appendOnly) {
             <div class="row peer" style="gap:8px;min-width:0">${avatar(o.peerAvatar, o.peer, 26)}<span class="ell">${esc(o.peer)}</span></div>
             <span class="price ${V.kind === 'sales' && o.state !== 'refunded' ? 'plus' : 'minus'}">${esc(o.price)}</span>
             <span><span class="pill ${cls}"><span class="dotc"></span>${esc(o.statusText)}</span></span>
-            <span class="dim" style="font-size:12.5px">${esc(o.date)}</span></div>`;
+            <span class="dim" style="font-size:12.5px">${esc(fpDate(o.date))}</span></div>`;
         })
         .join('')
     : `<div class="empty" style="padding:60px"><div class="orb">${icon('bag', 30)}</div><h3>${V.q || V.game ? 'Ничего не нашлось' : 'Сделок нет'}</h3><p>${V.q || V.game ? (V.next ? 'Среди загруженных нет — нажми «Показать ещё» ниже' : 'Попробуй другой фильтр') : 'Здесь появятся заказы'}</p></div>`;

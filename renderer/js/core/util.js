@@ -146,6 +146,14 @@ export function fpTime(t) {
   return d ? hhmm(d) : s;
 }
 
+/** «сегодня, 20:34» по Москве → по часам этого компьютера: «сегодня, 19:34» */
+export function fpDate(raw) {
+  const s = String(raw || '').trim();
+  const d = /\d{1,2}:\d{2}/.test(s) ? parseFpDate(s) : null;
+  if (!d) return s;
+  return `${dayLabel(d).toLowerCase()}, ${hhmm(d)}`;
+}
+
 export function dayLabel(d) {
   const t = new Date();
   const k = (x) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;

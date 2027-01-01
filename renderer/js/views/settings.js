@@ -841,6 +841,14 @@ async function about(w) {
     const obs = new MutationObserver(() => !document.body.contains(stEl) && (off(), obs.disconnect()));
     obs.observe(document.body, { childList: true, subtree: true });
   }
+  if (window.api?.app.netReport) {
+    const b = el(`<button class="btn sm">${icon('copy', 14)}Скопировать отчёт</button>`);
+    b.onclick = async () => {
+      const n = await window.api.app.netReport().catch(() => 0);
+      toast(n ? 'Отчёт скопирован' : 'Отчёт пока пустой', n ? 'Вставь его в сообщение в поддержку. Ключей и переписки в нём нет.' : 'Открой пару чатов и нажми ещё раз');
+    };
+    w.append(group(row('Связь с FunPay', 'Чаты открываются медленно? Скопируй отчёт и пришли в поддержку', b)));
+  }
   if (info.dataDir) w.append(el(`<div class="dim" style="font-size:12px;margin-top:8px">Данные: ${esc(info.dataDir)}</div>`));
 }
 

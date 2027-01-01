@@ -91,8 +91,9 @@ export function createAccount(transport, { accId = '' } = {}) {
       }
       return { chats, messages, same };
     },
-    async openChat(node) {
-      const r = await get(`/chat/?node=${encodeURIComponent(node)}`);
+    /** latest: 'метка' — если открыли уже другой чат, этот запрос отменяется */
+    async openChat(node, latest) {
+      const r = await api.fp.req(accId, { url: `/chat/?node=${encodeURIComponent(node)}`, xhr: false, latest });
       if (r.status >= 400) throw new Error(`Чат не открылся (HTTP ${r.status})`);
       const c = P.newCtx();
       const page = P.parseChatPage(r.text, c);
@@ -146,12 +147,13 @@ export function createAccount(transport, { accId = '' } = {}) {
     review: (id, text, rating = 5) => postJson('/orders/review', [['orderId', id], ['text', text], ['rating', rating], ['authorId', me.userId]]),
     reviewDelete: (id) => postJson('/orders/reviewDelete', [['orderId', id], ['authorId', me.userId]]),
 
-    async trades(kind, state, cont) {
+    async trades(kind, state, cont, slow) {
       const base = kind === 'sales' ? '/orders/trade' : '/orders/';
       const url = state ? `${base}?state=${state}` : base;
       // 429 — FunPay просит не спешить: ждём и пробуем ещё (2, 5, 10 секунд)
       for (let i = 0; ; i++) {
-        const r = cont ? await post(url, [['continue', cont]], false) : await get(url);
+        // safe: это только чтение, повторить можно
+        const r = cont ? await api.fp.req(accId, { method: 'POST', url, form: [['continue', cont]], xhr: true, safe: true, slow }) : await api.fp.req(accId, { url, slow });
         if (r.status === 429 && i < 3) {
           await new Promise((res) => setTimeout(res, [2000, 5000, 10000][i]));
           continue;
@@ -254,10 +256,10 @@ export function createAccount(transport, { accId = '' } = {}) {
         if (i) await new Promise((res) => setTimeout(res, 700)); // не долбим FunPay — иначе 429
         let page;
         try {
-          page = await this.trades('sales', '', cont);
+          page = await this.trades('sales', '', cont, true);
         } catch (e) {
           // часть уже загрузили — отдаём, что есть, с пометкой
-          if (all.length && e.code === 429) {
+          if (all.length) {
             all.partial = true;
             break;
           }
@@ -265,7 +267,7 @@ export function createAccount(transport, { accId = '' } = {}) {
         }
         const { items, next } = page;
         all.push(...items);
-        progress?.(all.length);
+        progress?.(all.length, all);
         const older = cutoff && items.some((t) => (parseFpDate(t.date)?.getTime() || Infinity) < cutoff);
         if (older || !next) break;
         cont = next;

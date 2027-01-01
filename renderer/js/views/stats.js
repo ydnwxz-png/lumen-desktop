@@ -19,17 +19,8 @@ const DAY = 86400e3;
 const WD = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 const MON = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 
-let cache = null; // { acc, at, cutoff, items }
-
-/** Продажи с даты cutoff (0 — все). Общий кэш на 5 минут — им пользуются и Главная, и Статистика. */
-export async function loadSales(cutoff, { force = false, pages = 60, progress } = {}) {
-  const c0 = cache;
-  if (!force && c0 && c0.acc === S.accId && Date.now() - c0.at < 5 * 60e3 && !c0.items.partial && c0.cutoff <= cutoff) return c0.items;
-  const be = S.backend;
-  const items = await be.salesSince(cutoff, pages, progress);
-  if (be === S.backend) cache = { acc: S.accId, at: Date.now(), cutoff, items };
-  return items;
-}
+export { loadSales, mergeSales } from '../features/sales.js';
+import { loadSales } from '../features/sales.js';
 /** Продажи с временем (ts), без нераспознанных дат. */
 export const withTs = (raw) => raw.map((t) => { const d = parseFpDate(t.date); return d ? { ...t, ts: d.getTime(), hasTime: /\d:\d\d/.test(t.date) } : null; }).filter(Boolean);
 export { mainCur, calc, startOfDay, range };

@@ -1,6 +1,6 @@
 // © 2026 Lumen. Все права защищены. Копирование, изменение и распространение этого кода запрещены без разрешения автора (см. LICENSE).
 // Панель покупателя справа в чатах: кто он, сколько покупал у тебя, текущий заказ, какой лот смотрит.
-import { esc, avatar, fmtNum, plural } from '../core/util.js';
+import { esc, avatar, fmtNum, plural, fpDate } from '../core/util.js';
 import { icon } from '../core/icons.js';
 import { S } from '../core/state.js';
 import { loadSales, withTs, startOfDay } from '../views/stats.js';
@@ -82,6 +82,6 @@ async function paidNow(box, p, name, my) {
   const sum = mine.reduce((s, o) => s + (o.amount || 0), 0);
   el.innerHTML = mine.length
     ? `<div class="bi-sec">Оплачено сейчас <span class="ub">${mine.length}</span>${mine.length > 1 ? `<span class="dim" style="margin-left:auto;font-weight:500">${fmtNum(sum)} ${esc(mine[0].currency || '₽')}</span>` : ''}</div>
-      ${mine.map((o) => `<div class="bi-card bi-ord paid" data-o="${esc(o.id)}"><span class="pill warn"><span class="dotc"></span>Оплачен — выдай товар</span><div class="bi-t">${esc(o.desc || '')}</div><div class="dim" style="font-size:12px"><span class="oid">#${esc(o.id)}</span> · <b class="price" style="color:var(--text)">${esc(o.price || fmtNum(o.amount || 0) + ' ₽')}</b> · ${esc(o.date || '')}</div></div>`).join('')}`
+      ${mine.map((o) => `<div class="bi-card bi-ord paid" data-o="${esc(o.id)}"><span class="pill warn"><span class="dotc"></span>Оплачен — выдай товар</span><div class="bi-t">${esc(o.desc || '')}</div><div class="dim" style="font-size:12px"><span class="oid">#${esc(o.id)}</span> · <b class="price" style="color:var(--text)">${esc(o.price || fmtNum(o.amount || 0) + ' ₽')}</b> · ${esc(fpDate(o.date))}</div></div>`).join('')}`
     : `<div class="bi-sec">Оплачено сейчас</div><div class="bi-card muted"><div class="dim" style="font-size:12.5px">${icon('check', 14)} Ничего не ждёт выдачи</div></div>`;
 }

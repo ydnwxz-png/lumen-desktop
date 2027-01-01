@@ -4,11 +4,12 @@
 import { S, bus, persist, meta, saveSettings } from '../core/state.js';
 import { fmtNum, plural, parseFpDate } from '../core/util.js';
 import { err } from '../ui/kit.js';
+import { sendOnce, isSending } from '../core/once.js';
 import { CS, pollNow, setOverlayNode, reallyFocused } from './poller.js';
 import { dndActive, dndOn, dndOff, dndTick } from './later.js';
 import { raiseDue } from './raise.js';
 import { accountsList, clientFor } from './accounts.js';
-import { loadSales, withTs, mainCur, calc, startOfDay } from '../views/stats.js';
+import { loadSales, mergeSales, withTs, mainCur, calc, startOfDay } from '../views/stats.js';
 
 const api = () => window.api?.ov;
 const DAY = 86400e3;
@@ -79,7 +80,7 @@ async function look() {
   looking = true;
   while (todo.length) {
     const { id, msg, c } = todo.shift();
-    await new Promise((r) => setTimeout(r, S.demo ? 5 : 1800));
+    await new Promise((r) => setTimeout(r, S.demo ? 5 : 4000));
     if (!S.me || !S.settings.overlay.wait || W.has(id) || chatOf(id)?.nodeMsg !== msg) continue;
     try {
       const { be, node, my } = await at(id);
@@ -207,7 +208,7 @@ async function allSales() {
   if (SL.busy || !S.me || (SL.acc === acc && SL.items)) return;
   SL.busy = true;
   try {
-    const raw = await loadSales(startOfDay(Date.now()) - 120 * DAY, { pages: 40 });
+    const raw = await loadSales(startOfDay(Date.now()) - 60 * DAY, { pages: 40 });
     if ((S.accId || 'demo') !== acc) return;
     SL.acc = acc;
     SL.at = Date.now();
@@ -220,10 +221,14 @@ async function allSales() {
 }
 
 /** Свежая первая страница продаж — поверх того, что уже знаем. */
+let freshT = null;
 async function freshSales() {
   const acc = S.accId || 'demo';
   if (!SL.items || SL.acc !== acc) return allSales();
-  if (S.demo || SL.busy || Date.now() - SL.at < 10e3) return;
+  if (S.demo || SL.busy) return;
+  // заказы идут один за другим — страницу продаж берём не чаще раза в минуту
+  const left = SL.at + 60e3 - Date.now();
+  if (left > 0) return void (freshT ||= setTimeout(() => ((freshT = null), freshSales()), left));
   SL.busy = true;
   try {
     const { items } = await S.backend.trades('sales', '', '');
@@ -231,6 +236,7 @@ async function freshSales() {
     const m = new Map(SL.items.map((t) => [t.id, t]));
     for (const t of withTs(items || [])) m.set(t.id, t);
     SL.at = Date.now();
+    mergeSales(items);
     setSales([...m.values()]);
   } catch {
   } finally {
@@ -243,7 +249,7 @@ async function freshSales() {
 async function otherSales(now) {
   if (!S.settings.overlay.all) return;
   for (const x of [...X.values()]) {
-    if (x.busy || Date.now() - (x.salesAt || 0) < (now ? 10e3 : 60e3)) continue;
+    if (x.busy || Date.now() - (x.salesAt || 0) < (now ? 60e3 : 180e3)) continue;
     x.busy = true;
     try {
       x.sales = withTs((await x.client.trades('sales', '', '')).items || []);
@@ -291,7 +297,7 @@ async function gameReply(id) {
 async function send(node, text) {
   const a = await at(node);
   const id = a.own ? a.node : String(node);
-  await a.be.send(a.node, text);
+  if (!(await sendOnce(id, text, () => a.be.send(a.node, text)))) return;
   W.delete(id);
   const c = chatOf(id);
   if (c?.unread) {
@@ -380,6 +386,8 @@ const isMine = (m) => m.pend || String(m.authorId) === String(O.my || S.me?.user
 async function sendHere(id, text) {
   text = String(text || '').trim();
   if (!text || id !== O.cur || !O.page) return;
+  const to = await at(id);
+  if (isSending(to.own ? to.node : String(id), text)) return; // нажали дважды
   const p = { id: 'p' + Date.now(), pend: true, text };
   O.msgs = [...O.msgs, p];
   push(true);

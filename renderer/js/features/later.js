@@ -2,6 +2,7 @@
 // Отложенные сообщения и режим «Не беспокоить».
 import { S, bus, persist } from '../core/state.js';
 import { err, toast } from '../ui/kit.js';
+import { sendOnce } from '../core/once.js';
 import { pollNow, CS } from './poller.js';
 
 // ---------------------------------------------------------------- отложенные
@@ -39,7 +40,7 @@ export async function sendLaterNow(id) {
   const acc = key();
   cancelLater(id);
   try {
-    await S.backend.send(x.chat, x.text);
+    await sendOnce(x.chat, x.text, () => S.backend.send(x.chat, x.text));
     toast('Отложенное сообщение ушло', `${x.name}: ${x.text}`, { kind: 'ok', icon: 'clock', ms: 3000 });
     pollNow();
   } catch (e) {

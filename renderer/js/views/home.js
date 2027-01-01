@@ -81,7 +81,7 @@ export function mountHome(c) {
     const a = e.target.closest('[data-goauto]');
     if (a) bus.emit('nav', 'auto');
   });
-  bus.on('account', () => ((V.sales = null), (V.cutoff = Infinity), (V.frozen = null), (V.auto = null), V.gen++));
+  bus.on('account', () => ((V.sales = null), (V.part = false), (V.cutoff = Infinity), (V.frozen = null), (V.auto = null), V.gen++));
   bus.on('me', () => S.view === 'home' && wallet());
   bus.on('chats', (list) => ((V.chats = list), S.view === 'home' && waiting()));
   bus.on('auto-info', (d) => ((V.auto = d), S.view === 'home' && promo()));
@@ -92,9 +92,24 @@ async function ensure(days) {
   const cutoff = startOfDay(Date.now()) - days * DAY * 2;
   if (V.sales && V.cutoff <= cutoff) return;
   const my = V.gen;
-  const raw = await loadSales(cutoff, { pages: days > 100 ? 80 : 40 });
+  const raw = await loadSales(cutoff, {
+    pages: days > 100 ? 80 : 40,
+    // пока грузится новое, показываем то, что уже знаем
+    onOld: (old) => {
+      if (my !== V.gen || V.sales) return;
+      V.sales = withTs(old);
+      render();
+    },
+    onPart: (part) => {
+      if (my !== V.gen) return;
+      V.sales = withTs(part);
+      V.part = true;
+      render();
+    },
+  });
   if (my !== V.gen) return;
   V.sales = withTs(raw);
+  V.part = false;
   V.cutoff = cutoff;
 }
 
@@ -161,7 +176,7 @@ function render() {
   const d = pv.revenue ? (st.revenue - pv.revenue) / pv.revenue : null;
   $('[data-rev]', root).innerHTML = `${money(st.revenue)}<small>${esc(cur)}</small>${d == null ? '' : `<span class="dlt ${d >= 0 ? 'up' : 'dn'}">${d >= 0 ? '↑' : '↓'} ${Math.abs(Math.round(d * 100))}%</span>`}`;
   const vs = { y: 'прошлым годом', 30: 'прошлыми 30 днями', 7: 'прошлой неделей', 1: 'вчера' }[V.period];
-  $('[data-foot]', root).innerHTML = `<span>Средний чек <b>${money(st.avg)} ${esc(cur)}</b></span><span><i class="lg"></i>Выручка</span><span><i class="lg best"></i>Лучший день</span>${d == null ? '' : `<span class="dim">↑↓ — в сравнении с ${vs}</span>`}<span class="grow"></span><span data-supf data-tip="Не подтверждают долго — Lumen напишет в поддержку FunPay">Ждут подтверждения: <b>${st.pending} · ${money(st.pendingSum)} ${esc(cur)}</b></span>`;
+  $('[data-foot]', root).innerHTML = `${V.part ? '<span class="dim">Догружаю старые продажи…</span>' : ''}<span>Средний чек <b>${money(st.avg)} ${esc(cur)}</b></span><span><i class="lg"></i>Выручка</span><span><i class="lg best"></i>Лучший день</span>${d == null ? '' : `<span class="dim">↑↓ — в сравнении с ${vs}</span>`}<span class="grow"></span><span data-supf data-tip="Не подтверждают долго — Lumen напишет в поддержку FunPay">Ждут подтверждения: <b>${st.pending} · ${money(st.pendingSum)} ${esc(cur)}</b></span>`;
 
   // строка показателей (видна на высоком экране)
   const today = calc(items, startOfDay(Date.now()), Date.now() + 1, cur);
